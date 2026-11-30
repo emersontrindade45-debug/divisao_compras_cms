@@ -75,6 +75,46 @@ function numeroProcessoDoCorpo_(corpo) {
   return chaves.length === 1 ? chaves[0] : null;
 }
 
+/** Confere os dois dígitos verificadores (módulo 11) de 14 dígitos. Rejeita sequência repetida. */
+function cnpjValido_(d) {
+  if (!/^\d{14}$/.test(d) || /^(\d)\1{13}$/.test(d)) return false;
+  function digito(base) {
+    var soma = 0, peso = base.length - 7;
+    for (var i = 0; i < base.length; i++) {
+      soma += Number(base.charAt(i)) * peso;
+      peso = peso === 2 ? 9 : peso - 1;
+    }
+    var r = soma % 11;
+    return r < 2 ? 0 : 11 - r;
+  }
+  var d1 = digito(d.slice(0, 12));
+  return d1 === Number(d.charAt(12)) && digito(d.slice(0, 12) + d1) === Number(d.charAt(13));
+}
+
+/**
+ * CNPJs ESCRITOS no texto (assinatura, papel timbrado), só os de dígitos verificadores válidos e
+ * fora de `excluir` (o CNPJ da própria Câmara, que aparece em toda mensagem dela). Devolve até 5,
+ * sem repetição, só dígitos. O formato com pontuação vale em qualquer lugar; 14 dígitos corridos só
+ * valem logo depois de "CNPJ" — senão protocolo e telefone passariam por empresa. NÃO inventa:
+ * sem CNPJ escrito, devolve []. Quem decide o que fazer com mais de um é o sistema.
+ */
+function cnpjsDoTexto_(texto, excluir) {
+  var t = String(texto || "");
+  var fora = {};
+  (excluir || []).forEach(function (c) { fora[c] = 1; });
+  var achados = [];
+  function aceitar(bruto) {
+    var d = bruto.replace(/\D/g, "");
+    if (cnpjValido_(d) && !fora[d] && achados.indexOf(d) === -1) achados.push(d);
+  }
+  var pontuado = /(^|[^\d])(\d{2}\.\d{3}\.\d{3}\s?\/\s?\d{4}\s?-\s?\d{2})(?!\d)/g;
+  var m;
+  while ((m = pontuado.exec(t)) !== null) aceitar(m[2]);
+  var corrido = /cnpj[^\d]{0,12}(\d{14})(?!\d)/gi;
+  while ((m = corrido.exec(t)) !== null) aceitar(m[1]);
+  return achados.slice(0, 5);
+}
+
 /** "Entrega: 16/10/2026" no assunto → "2026-10-16" (ou null). */
 function prazoDoAssunto_(assunto) {
   var m = /entrega\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(assunto || "");
@@ -841,3 +881,35 @@ function amostraParte4() { amostraParte_(4, 90); }
 
 /** Fila inteira de uma vez (até 350). Se o log vier cortado, use amostraParte1..4. */
 function amostraTodas() { amostraParte_(1, 350); }
+
+/**
+ * MEDIÇÃO (só contagens): quantas das respostas indicadas trazem CNPJ escrito no texto próprio
+ * (sem a parte citada) e quantas dependem do PDF. Os ids vêm de fora, para a lista não entrar no
+ * repositório. Não loga texto, e-mail nem CNPJ — só números. Rode `medirCnpjNasRespostas_` por uma
+ * função-embrulho: function rodarMedicaoCnpj() { medirCnpjNasRespostas_(["id1", "id2"]); }
+ */
+function medirCnpjNasRespostas_(ids) {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var c = { total: 0, naoLida: 0, semCnpj: 0, umCnpj: 0, varios: 0, semCnpjComPdf: 0 };
+  ids.forEach(function (id) {
+    var msg;
+    try { msg = GmailApp.getMessageById(id); } catch (err) { msg = null; }
+    if (!msg) { c.naoLida++; return; }
+    c.total++;
+    // CNPJ da própria Câmara: tudo o que aparece nas mensagens que a caixa enviou no fio.
+    var camara = [];
+    msg.getThread().getMessages().forEach(function (m) {
+      if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return;
+      camara = camara.concat(cnpjsDoTexto_(m.getPlainBody(), []));
+    });
+    var achados = cnpjsDoTexto_(semCitacao_(msg.getPlainBody()), camara);
+    if (achados.length === 0) {
+      c.semCnpj++;
+      var pdfs = msg.getAttachments({ includeInlineImages: false })
+        .filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()); }).length;
+      if (pdfs > 0) c.semCnpjComPdf++;
+    } else if (achados.length === 1) c.umCnpj++;
+    else c.varios++;
+  });
+  Logger.log("MEDIÇÃO CNPJ " + JSON.stringify(c));
+}

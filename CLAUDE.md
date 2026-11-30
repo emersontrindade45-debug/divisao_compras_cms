@@ -1849,6 +1849,16 @@ não se repita — não remover uma entrada aqui sem entender por que ela foi es
      da IA): dizer isso junto do número; (d) política que *tira* classe é tão válida quanto a que
      põe — "não é resposta" (0 de 9) e orçamento nas pendentes (0 de 9) ficam com o analista.
 
+137. **Horário devolvido por API do Google vem em UTC, e "faltam dados" só se afirma depois de olhar a
+     aba INTEIRA.** Em 2026-11-24 li `modifiedTime` do Drive (`10:57Z`) como se fosse hora de Brasília, quando
+     eram 07:57 — e concluí que a planilha tinha sido alterada "agora" sem ligar o horário ao relógio do
+     usuário, que só percebeu porque eram 08h12. No mesmo dia afirmei que as remessas de 18 e 19/11 "estavam
+     faltando" depois de ler só o fim da aba: elas existiam num bloco de 5 colunas mais acima. Duas regras:
+     (a) converter todo carimbo de API para o fuso do usuário (`America/Sao_Paulo`, −3h) ANTES de interpretá-lo;
+     (b) antes de dizer que um dado falta, procurá-lo por chave (ID do e-mail) em TODA a aba/abas, não só no
+     trecho que a hipótese sugere. A prova real é a conferência por conjunto (`conferenciaRemessas.gs`:
+     etiqueta × planilha, por ID), que fechou em 0 faltas, 0 sobras e 0 e-mails fora da etiqueta.
+
 138. **Backup manual de arquivo para mutação não pode se chamar pelo nome-base — dois arquivos com o mesmo nome
      se sobrescrevem e a "restauração" corrompe o outro.** Ao rodar mutações (2026-11-24, M30.d) copiei
      `domain/cotacaoEmail/exemplosIa.ts` e `emailCotacao/exemplosIa.ts` para `/tmp/bk_exemplosIa.ts`; o segundo
@@ -1862,3 +1872,58 @@ não se repita — não remover uma entrada aqui sem entender por que ela foi es
      dominante tinha só UM caso entre os mais parecidos, então o resultado "diverso" saía igual sem a regra. Para
      provar uma regra de seleção, o caso precisa ter DUAS candidatas da mesma classe empatadas no topo — só então
      remover a regra muda o resultado (§9.35, §9.89).
+140. **A data do cabeçalho de um e-mail é a do relógio do remetente — não serve sozinha para linha do tempo.** No
+     piloto da extração do MBOX (2026-11-27) apareceu mensagem "enviada" 8 dias no futuro sem marca de suspeita: o
+     código tolerava um ano, contrariando o desenho ("até hoje"). Guardar também a data da linha separadora do
+     Takeout (registrada pelo Gmail), analisar por ela e marcar o cabeçalho futuro (tolerância de 2 dias). E
+     conferir no piloto o mínimo e o máximo de cada campo de data contra o dia da exportação.
+141. **JSON por linha entre Python e Node exige ASCII (`ensure_ascii=True`).** Com `ensure_ascii=False`, um U+2028
+     no corpo de um e-mail sai cru, o `readline` do Node o trata como fim de linha e o registro é cortado ao meio
+     (2026-11-27). Teste de cadeia entre dois processos precisa de um caractere desses no fixture. E ao gerar
+     regex por script, conferir bytes de controle: `\b` em string não-raw vira backspace invisível no arquivo.
+142. **Varredura que devolve "nenhuma contradição" só vale depois de achar um caso positivo conhecido.** Em
+     2026-11-28 a §9.141 se repetiu: o `\b` de `\bT\.?R\b` virou backspace e nomes de anexo começados por "TR"
+     foram ignorados; informei "zero contradições" quando havia três e dezenas de confirmações a menos. Só
+     apareceu ao conferir um arquivo específico ("TR 1332_2017.pdf"). Regras: código enviado por stdin a outro
+     processo vai em string raw; antes de ler o total de uma busca, `assert` de que ela acha um exemplo real; e
+     no shell desta máquina `\\` em heredoc pode chegar como `\` — conferir o arquivo gravado.
+143. **Antes de contar, definir a unidade no fluxo do usuário — e conferir contra um número que ele já tem.**
+     Na análise dos e-mails (2026-11-27) contei "processos por ano" pelos que tinham pedido de orçamento por
+     e-mail: 32 em 2026. O usuário tinha 117, porque o processo chega à Divisão pela **remessa**; os 117 saíram
+     exatos quando contei por ela. A tabela de produção anual saiu errada pelo mesmo motivo: agrupava tudo pelo
+     ano do primeiro pedido (coorte) e a apresentei como atividade do ano, com uma "queda" que não existia.
+     Regras: (a) dizer em uma linha o que cada contagem conta ANTES de mostrá-la; (b) coorte e atividade no
+     período são coisas diferentes e o título precisa dizer qual é; (c) a sequência real é remessa → pedido de
+     orçamento → orçamentos, com o número do processo como fio.
+144. **Número de processo sem ano segue o registro oficial (a remessa), nunca o ano do e-mail.** Em 2026-11-28
+     "Proc. 908" de 2026 virou 908/2026 — processo que não existe: era o 908/2022 reaberto. O mesmo com 51, 382,
+     599 e 6863 (157 ligações erradas). A janela de "até 2 anos atrás" parecia prudente e ignorava renovação,
+     que é rotina na Câmara. Corolário: identificador **presumido** nunca entra numa contagem sem marca e sem
+     ter sido confrontado com a fonte oficial (`processos.near`).
+145. **Auditoria que usa a própria saída como gabarito sempre fecha.** "212 de 212 processos de remessa
+     encontrados" comparava o extrator com o conjunto que o próprio extrator tinha lido; a leitura independente
+     dava 221 (9 perdidos). O gabarito de uma conferência vem de outro caminho de leitura ou de outra fonte, e
+     o relatório diz qual.
+146. **Para evento com data marcada, vale a última comunicação válida — e e-mail não é a fonte final.** Nos
+     avisos de licitação fiquei com a primeira data: houve suspensão, republicação meses depois e retificação da
+     pregoeira minutos depois. Também escaparam ano com 2 dígitos, "202x", "13/13/2023" e um chamado de suporte
+     classificado como aviso. Só o cruzamento com o PNCP e a página da licitação no site da Câmara mostrou três
+     datas antigas nos e-mails. Regras: (a) data anterior ao próprio envio é suspeita, não dado; (b) retificação
+     vence aviso; (c) quando existe fonte oficial pública, cruzar ANTES de entregar, não depois de o usuário
+     pedir; (d) o que só tem uma fonte sai marcado "só e-mail".
+147. **Classe que ninguém revisou não entra como número, e dado só é "conferido" depois de lido.** Entreguei
+     1.401 "prováveis orçamentos" das regras; na amostra, cerca de 3 em 12 eram orçamento. Entregar sempre cada
+     item com **link do e-mail e resumo do corpo**, separar "confirmado" de "revisar" com a taxa medida de cada
+     um, e nunca prometer 100%: dizer o que foi lido, o que foi amostrado e o que depende da conferência dele.
+     Antes de enviar texto a uma IA externa, varrer o conjunto INTEIRO por senha e dado bancário — o piloto de
+     200 não mostrou nenhum, e o conjunto tinha.
+148. **Script de correção em Python vai por arquivo (ferramenta de escrita), não por heredoc no shell.** A regra
+     da §9.142 e a §9.141 já avisavam, e repeti o erro três vezes na mesma sessão: `\\n` virou quebra de linha
+     dentro de string e heredoc grande quebrou por aspas. Aviso lido não é regra seguida (§9.33).
+149. **ID de sistema externo gravado no Sheets vai em célula de TEXTO — e a planilha falsa do teste precisa
+     converter como o Sheets converte.** Em 2026-11-28 `cotacoesAuto.gs` gravava os IDs do Gmail sem formato:
+     ID só com dígitos ou no formato dígitos-"e"-dígitos (64 de 41.226 no histórico) viraria número, deixaria
+     de ser reconhecido e seria regravado a cada hora. Os testes passavam porque o duplo só convertia datas.
+     Regras: (a) toda coluna de ID recebe `setNumberFormat("@")` antes do `setValues`, inclusive a que outro
+     processo preenche; (b) o duplo imita a conversão, com a perda acima de 15 dígitos; (c) teste de
+     idempotência usa IDs dessas formas, não "m1".
