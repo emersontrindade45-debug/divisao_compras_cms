@@ -1,25 +1,29 @@
 /**
  * Orçamentos ENTREGUES: uma entrega por fornecedor × processo; os e-mails seguintes são correção ou reenvio.
- * Regra conferida pela Divisão em duas amostras (02/12/2026):
+ * Padrão de contagem: docs/padrao-contagem-orcamentos.md (os nomes das etiquetas são contrato).
+ * Até OE_CORTE_MS a contagem está FECHADA: as linhas antigas da base nunca são reavaliadas nem apagadas.
+ * Depois do corte vale a etiqueta da conversa; sem etiqueta de classe, a regra conferida pela Divisão:
  *   documento anexo + corpo sem recusa + (palavra de orçamento no nome do anexo OU resposta a e-mail nosso).
- * Não conta orçamento escrito só no corpo do e-mail.
  *
  * Mesmo projeto do cotacoesAuto.gs (usa `caPlanilha_` e `contaCerta_`). Só LÊ e-mails: não envia, não etiqueta.
  * Grava em "Base_Orcamentos" só id, data, fornecedor (domínio), processo e conversa — sem assunto, texto ou anexo.
  *
- * Uso: 1) rodar `orcamentosAntigos` até aparecer TERMINOU; 2) `instalarAcionadorOrcamentos` uma vez.
- * A aba "Orçamentos" só é reescrita depois do TERMINOU, para nunca mostrar número pela metade.
+ * Uso: 1) rodar `orcamentosDesdeOCorte` até aparecer TERMINOU; 2) `instalarAcionadorOrcamentos` uma vez.
  */
 
-var OE_ANO_INICIAL = 2025;
+var OE_ANO_INICIAL = 2025; // primeiro ano que vem da base; antes disso, OE_HISTORICO
+var OE_CORTE_MS = Date.UTC(2026, 10, 26, 15, 42, 47); // 26/11/2026 12:42:47 em Brasília (mesmo corte do cotacoesAuto.gs)
+var OE_JANELA_DIAS = 7; // etiqueta aplicada ou trocada neste prazo é reconsiderada
 var OE_ABA_BASE = "Base_Orcamentos";
 var OE_ABA = "Orçamentos";
 var OE_COLUNAS = ["mensagemId", "data", "fornecedor", "processo", "fioId"];
 var OE_PROP_POSICAO = "ORCAMENTOS_POSICAO";
-var OE_PROP_COMPLETO = "ORCAMENTOS_COMPLETO";
 var OE_TEMPO_MS = 4.5 * 60 * 1000;
 
 // PURE-BEGIN-ORCAMENTOS
+var OE_ETIQUETA = "Orçamento";
+var OE_ETIQUETAS_CONTRA = ["Recusa", "Dúvida", "Confirmação"];
+var OE_ETIQUETA_MARKETING = "Ruído - Marketing";
 // Anos anteriores a OE_ANO_INICIAL: medidos uma vez na cópia da caixa (Takeout), com a mesma regra.
 // [ano, e-mails com orçamento, orçamentos entregues, correções ou reenvios, entregas com correção]
 var OE_HISTORICO = [[2021, 477, 359, 118, 109], [2022, 797, 475, 322, 171], [2023, 703, 401, 302, 162], [2024, 273, 168, 105, 55]];
@@ -36,12 +40,76 @@ function oeNormalizar_(texto) {
   return String(texto || "").toLowerCase().normalize("NFKD").replace(/[^\x00-\x7f]/g, "");
 }
 
-/** m: { anexos: [nomes], corpo, respondeEnvio }. */
+function oeDocumentos_(anexos) {
+  return (anexos || []).map(oeNormalizar_).filter(function (n) { return OE_DOCUMENTO.test(n); });
+}
+
+/** Regra sem etiqueta. m: { anexos: [nomes], corpo, respondeEnvio }. */
 function oeEhOrcamento_(m) {
-  var documentos = (m.anexos || []).map(oeNormalizar_).filter(function (n) { return OE_DOCUMENTO.test(n); });
+  var documentos = oeDocumentos_(m.anexos);
   if (!documentos.length || OE_RECUSA.test(oeNormalizar_(m.corpo).slice(0, 6000))) return false;
   if (documentos.some(function (n) { return OE_NOME_ORCAMENTO.test(n); })) return true;
   return !!m.respondeEnvio && documentos.some(function (n) { return !OE_NOME_OUTRO.test(n); });
+}
+
+/**
+ * A etiqueta é da CONVERSA; o desempate é por mensagem:
+ *  - só "Orçamento": todo documento anexo conta;
+ *  - só Recusa/Dúvida/Confirmação ou marketing: só conta o anexo com palavra de orçamento no nome
+ *    (o orçamento que chega depois da dúvida, ou de outro fornecedor na mesma conversa). Marketing: nada;
+ *  - as duas coisas, ou nenhuma etiqueta de classe: vale a regra.
+ */
+function oeDecidir_(m, etiquetas) {
+  var favor = etiquetas.indexOf(OE_ETIQUETA) !== -1;
+  var contra = OE_ETIQUETAS_CONTRA.some(function (e) { return etiquetas.indexOf(e) !== -1; });
+  if (!favor && etiquetas.indexOf(OE_ETIQUETA_MARKETING) !== -1) return false;
+  if (favor && !contra) return oeDocumentos_(m.anexos).length > 0;
+  if (contra && !favor) return oeEhOrcamento_(m) && oeDocumentos_(m.anexos).some(function (n) { return OE_NOME_ORCAMENTO.test(n); });
+  return oeEhOrcamento_(m);
+}
+
+/** Processo: a etiqueta "Processos/N-AAAA" quando a conversa tem exatamente uma; senão, o assunto. */
+function oeProcessoDe_(etiquetas, assunto) {
+  var achados = [];
+  etiquetas.forEach(function (e) {
+    var m = /^Processos\/(\d+)[-\/](20\d{2})$/.exec(e);
+    var p = m && (m[1].replace(/^0+/, "") || "0") + "/" + m[2];
+    if (p && achados.indexOf(p) === -1) achados.push(p);
+  });
+  return achados.length === 1 ? achados[0] : oeProcesso_(assunto);
+}
+
+/**
+ * fio: { id, etiquetas: [nomes], mensagens: [{ id, data, de, assunto, anexos, corpo, nosso, automatica }] } em ordem.
+ * Devolve as linhas da base só das mensagens DEPOIS do corte.
+ */
+function oeAvaliarFio_(fio) {
+  var nosso = false, doFornecedor = [], contam = [];
+  fio.mensagens.forEach(function (m) {
+    if (m.nosso) { nosso = true; return; }
+    if (m.automatica) return;
+    doFornecedor.push(m);
+    if (oeDecidir_({ anexos: m.anexos, corpo: m.corpo, respondeEnvio: nosso }, fio.etiquetas)) contam.push(m);
+  });
+  // "Orçamento" aplicada a uma conversa sem documento (orçamento no corpo): vale a primeira mensagem do fornecedor.
+  var soCorpo = fio.etiquetas.indexOf(OE_ETIQUETA) !== -1 &&
+    !doFornecedor.some(function (m) { return oeDocumentos_(m.anexos).length; }) &&
+    !OE_ETIQUETAS_CONTRA.some(function (e) { return fio.etiquetas.indexOf(e) !== -1; });
+  if (soCorpo && doFornecedor.length) contam = [doFornecedor[0]];
+  return contam.filter(function (m) { return m.data.getTime() >= OE_CORTE_MS; }).map(function (m) {
+    return [m.id, m.data, oeFornecedor_(m.de), oeProcessoDe_(fio.etiquetas, m.assunto), fio.id];
+  });
+}
+
+/**
+ * Troca na base o que vier das conversas relidas. Linha anterior ao corte NUNCA sai.
+ * linhas e novas: [id, data, fornecedor, processo, fio]; lidos: { fio: 1 }.
+ */
+function oeSubstituir_(linhas, lidos, novas) {
+  var ids = {};
+  var ficam = linhas.filter(function (l) { return new Date(l[1]).getTime() < OE_CORTE_MS || !lidos[l[4]]; });
+  ficam.forEach(function (l) { ids[l[0]] = 1; });
+  return ficam.concat(novas.filter(function (l) { if (ids[l[0]]) return false; ids[l[0]] = 1; return true; }));
 }
 
 /** Domínio da empresa; em provedor gratuito, o endereço inteiro. */
@@ -88,7 +156,7 @@ function oeContar_(linhas, mesDe) {
 function oeTabela_(contagem, atualizadoEm) {
   var linhas = [["ORÇAMENTOS ENTREGUES — atualizado em " + atualizadoEm],
     ["Uma entrega por fornecedor × processo. E-mails seguintes do mesmo par são correção ou reenvio."],
-    ["Não conta orçamento escrito só no corpo do e-mail. Difere de Resumo e Por mês, que contam as consultas respondidas."],
+    ["Até 26/11/2026 a contagem está fechada; depois segue as etiquetas. Difere de Resumo e Por mês, que contam as consultas respondidas."],
     [], OE_CABECALHO];
   OE_HISTORICO.forEach(function (h) { linhas.push(h.concat("histórico (cópia da caixa)")); });
   Object.keys(contagem.anos).sort().forEach(function (a) {
@@ -104,21 +172,26 @@ function oeMes_(data) {
   return Utilities.formatDate(data, "America/Sao_Paulo", "yyyy-MM");
 }
 
-function oeColetar_(conversa, estado) {
-  var nosso = false;
-  conversa.getMessages().forEach(function (m) {
-    if (m.isDraft()) return;
+/** Conversa do Gmail → o formato de `oeAvaliarFio_`. Anexo e corpo só são lidos de mensagem de fora. */
+function oeLerFio_(conversa) {
+  var mensagens = conversa.getMessages().filter(function (m) { return !m.isDraft(); }).map(function (m) {
     var de = m.getFrom().toLowerCase();
-    if (de.indexOf("camarasantos.sp.gov.br") !== -1) { nosso = true; return; }
-    var id = m.getId();
-    if (estado.vistos[id] || m.getDate().getFullYear() < OE_ANO_INICIAL || /mailer-daemon|postmaster/.test(de)) return;
-    var automatico = m.getHeader("Auto-Submitted");
-    if (automatico && automatico.toLowerCase() !== "no") return;
+    if (de.indexOf("camarasantos.sp.gov.br") !== -1) return { nosso: true };
+    var cabecalho = m.getHeader("Auto-Submitted");
+    if (/mailer-daemon|postmaster/.test(de) || (cabecalho && cabecalho.toLowerCase() !== "no")) return { automatica: true };
     var anexos = m.getAttachments({ includeInlineImages: false }).map(function (a) { return a.getName(); });
-    if (!anexos.length || !oeEhOrcamento_({ anexos: anexos, corpo: m.getPlainBody(), respondeEnvio: nosso })) return;
-    estado.vistos[id] = 1;
-    estado.novas.push([id, m.getDate(), oeFornecedor_(de), oeProcesso_(m.getSubject()), conversa.getId()]);
+    return { id: m.getId(), data: m.getDate(), de: de, assunto: m.getSubject(), anexos: anexos, corpo: anexos.length ? m.getPlainBody() : "" };
   });
+  return { id: conversa.getId(), etiquetas: conversa.getLabels().map(function (l) { return l.getName(); }), mensagens: mensagens };
+}
+
+function oeColetar_(conversa, estado) {
+  var id = conversa.getId();
+  if (estado.lidos[id]) return;
+  var novas = oeAvaliarFio_(oeLerFio_(conversa));
+  // Só marca como lida depois de avaliar: falha no meio mantém o que a base já tinha.
+  estado.lidos[id] = 1;
+  estado.novas = estado.novas.concat(novas);
 }
 
 function oeAbaBase_(planilha) {
@@ -130,28 +203,32 @@ function oeAbaBase_(planilha) {
   return aba;
 }
 
-function oeEstado_(planilha) {
-  var aba = oeAbaBase_(planilha), vistos = {};
-  if (aba.getLastRow() > 1) {
-    aba.getRange(2, 1, aba.getLastRow() - 1, 1).getDisplayValues().forEach(function (l) { vistos[l[0]] = 1; });
+function oeLinhas_(aba) {
+  return aba.getLastRow() < 2 ? [] : aba.getRange(2, 1, aba.getLastRow() - 1, OE_COLUNAS.length).getValues();
+}
+
+/** Grava por cima e só depois limpa a sobra: se a gravação falhar, a base não fica vazia. */
+function oeGravar_(aba, estado) {
+  var antes = oeLinhas_(aba), linhas = oeSubstituir_(antes, estado.lidos, estado.novas), n = linhas.length;
+  if (n) {
+    // Texto ANTES de gravar: o Sheets converteria ids em número e "11/2026" em data.
+    [1, 3, 4, 5].forEach(function (c) { aba.getRange(2, c, n, 1).setNumberFormat("@"); });
+    aba.getRange(2, 1, n, OE_COLUNAS.length).setValues(linhas);
   }
-  return { aba: aba, vistos: vistos, novas: [] };
+  if (antes.length > n) aba.getRange(n + 2, 1, antes.length - n, OE_COLUNAS.length).clearContent();
+  return linhas;
 }
 
-function oeGravar_(estado) {
-  if (!estado.novas.length) return;
-  var linha = estado.aba.getLastRow() + 1, n = estado.novas.length;
-  // Texto ANTES de gravar: o Sheets converteria ids em número e "11/2026" em data.
-  [1, 3, 4, 5].forEach(function (c) { estado.aba.getRange(linha, c, n, 1).setNumberFormat("@"); });
-  estado.aba.getRange(linha, 1, n, OE_COLUNAS.length).setValues(estado.novas);
-}
-
-function oeEscreverAba_(planilha) {
-  var base = oeAbaBase_(planilha);
-  var linhas = base.getLastRow() < 2 ? [] : base.getRange(2, 1, base.getLastRow() - 1, OE_COLUNAS.length).getValues().map(function (l) {
+function oeEscreverAba_(planilha, linhas) {
+  // Sem as linhas anteriores ao corte, reescrever apagaria 2025 e 2026 já contados.
+  if (!linhas.some(function (l) { return new Date(l[1]).getTime() < OE_CORTE_MS; })) {
+    Logger.log("A base não tem a contagem anterior ao corte: a aba não foi reescrita.");
+    return;
+  }
+  var contagem = oeContar_(linhas.map(function (l) {
     return { data: new Date(l[1]), fornecedor: String(l[2]), processo: String(l[3]), fio: String(l[4]) };
-  });
-  var tabela = oeTabela_(oeContar_(linhas, oeMes_), Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm"));
+  }), oeMes_);
+  var tabela = oeTabela_(contagem, Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm"));
   var aba = planilha.getSheetByName(OE_ABA) || planilha.insertSheet(OE_ABA, 0);
   aba.clear();
   aba.getRange(1, 1, tabela.length, 1).setNumberFormat("@");
@@ -167,49 +244,53 @@ function oeComTrava_(fazer) {
   try { fazer(caPlanilha_(), PropertiesService.getScriptProperties()); } finally { trava.releaseLock(); }
 }
 
-/** De OE_ANO_INICIAL até hoje, um mês por vez. Rode até aparecer TERMINOU. */
-function orcamentosAntigos() {
+/** Lê as conversas de uma lista até acabar o tempo. Devolve quantas leu. */
+function oeLer_(conversas, estado, comeco) {
+  var i = 0;
+  for (; i < conversas.length && Date.now() - comeco < OE_TEMPO_MS; i++) {
+    try { oeColetar_(conversas[i], estado); } catch (e) { estado.falhas++; Logger.log("Falha em uma conversa: " + e.message); }
+  }
+  return i;
+}
+
+/** Conversas com a etiqueta "Orçamento", inclusive as sem anexo. */
+function oeEtiquetadas_() {
+  var etiqueta = GmailApp.getUserLabelByName(OE_ETIQUETA);
+  return etiqueta ? etiqueta.getThreads(0, 100) : [];
+}
+
+/** Recupera tudo desde o corte (uma vez, ou depois de dias parado). Rode até aparecer TERMINOU. */
+function orcamentosDesdeOCorte() {
   oeComTrava_(function (planilha, props) {
-    var comeco = Date.now(), pos = JSON.parse(props.getProperty(OE_PROP_POSICAO) || '{"mes":0,"i":0}');
-    var estado = oeEstado_(planilha), fim = false, falhas = 0;
+    var comeco = Date.now(), posicao = Number(props.getProperty(OE_PROP_POSICAO)) || 0;
+    var estado = { lidos: {}, novas: [], falhas: 0 }, fim = false;
+    oeLer_(oeEtiquetadas_(), estado, comeco);
     while (!fim && Date.now() - comeco < OE_TEMPO_MS) {
-      var de = new Date(OE_ANO_INICIAL, pos.mes, 1);
-      if (de > new Date()) { fim = true; break; }
-      var ate = new Date(OE_ANO_INICIAL, pos.mes + 1, 1);
-      var conversas = GmailApp.search("has:attachment after:" + Math.floor(de.getTime() / 1000) + " before:" + Math.floor(ate.getTime() / 1000), pos.i, 50);
-      var feitas = 0;
-      for (; feitas < conversas.length && Date.now() - comeco < OE_TEMPO_MS; feitas++) {
-        try { oeColetar_(conversas[feitas], estado); } catch (e) { falhas++; Logger.log("Falha em uma conversa: " + e.message); }
-      }
-      pos.i += feitas;
-      if (feitas === conversas.length && conversas.length < 50) { pos.mes++; pos.i = 0; }
+      var conversas = GmailApp.search("has:attachment after:" + Math.floor(OE_CORTE_MS / 1000), posicao, 50);
+      var feitas = oeLer_(conversas, estado, comeco);
+      posicao += feitas;
+      fim = feitas === conversas.length && conversas.length < 50;
     }
-    oeGravar_(estado);
+    oeEscreverAba_(planilha, oeGravar_(oeAbaBase_(planilha), estado));
     // A posição só avança DEPOIS da gravação: se a gravação falhar, o trecho é refeito.
-    if (fim) {
-      props.deleteProperty(OE_PROP_POSICAO);
-      props.setProperty(OE_PROP_COMPLETO, "sim");
-      oeEscreverAba_(planilha);
-    } else props.setProperty(OE_PROP_POSICAO, JSON.stringify(pos));
-    Logger.log((fim ? "TERMINOU" : "rode de novo (mês " + (pos.mes + 1) + " desde jan/" + OE_ANO_INICIAL + ")") +
-      " | novos: " + estado.novas.length + " | falhas: " + falhas);
+    if (fim) props.deleteProperty(OE_PROP_POSICAO);
+    else props.setProperty(OE_PROP_POSICAO, String(posicao));
+    Logger.log((fim ? "TERMINOU" : "rode de novo (" + posicao + " conversas lidas)") + " | falhas: " + estado.falhas);
   });
 }
 
-/** Rodada de hora em hora. */
+/** Rodada de 30 em 30 minutos. */
 function orcamentosRecentes() {
-  oeComTrava_(function (planilha, props) {
-    var comeco = Date.now(), estado = oeEstado_(planilha), inicio = 0, conversas, falhas = 0;
+  oeComTrava_(function (planilha) {
+    var comeco = Date.now(), estado = { lidos: {}, novas: [], falhas: 0 }, inicio = 0, conversas;
+    oeLer_(oeEtiquetadas_(), estado, comeco);
     do {
-      conversas = GmailApp.search("has:attachment newer_than:3d", inicio, 100);
-      for (var i = 0; i < conversas.length && Date.now() - comeco < OE_TEMPO_MS; i++) {
-        try { oeColetar_(conversas[i], estado); } catch (e) { falhas++; Logger.log("Falha em uma conversa: " + e.message); }
-      }
+      conversas = GmailApp.search("has:attachment newer_than:" + OE_JANELA_DIAS + "d", inicio, 100);
+      oeLer_(conversas, estado, comeco);
       inicio += 100;
     } while (conversas.length === 100 && Date.now() - comeco < OE_TEMPO_MS);
-    oeGravar_(estado);
-    if (props.getProperty(OE_PROP_COMPLETO)) oeEscreverAba_(planilha);
-    Logger.log("novos: " + estado.novas.length + " | falhas: " + falhas);
+    oeEscreverAba_(planilha, oeGravar_(oeAbaBase_(planilha), estado));
+    Logger.log("conversas lidas: " + Object.keys(estado.lidos).length + " | falhas: " + estado.falhas);
   });
 }
 
@@ -217,6 +298,6 @@ function instalarAcionadorOrcamentos() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === "orcamentosRecentes") ScriptApp.deleteTrigger(t);
   });
-  ScriptApp.newTrigger("orcamentosRecentes").timeBased().everyHours(1).create();
-  Logger.log("Acionador instalado: orcamentosRecentes a cada 1 hora.");
+  ScriptApp.newTrigger("orcamentosRecentes").timeBased().everyMinutes(30).create();
+  Logger.log("Acionador instalado: orcamentosRecentes a cada 30 minutos.");
 }

@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Clock, FolderSearch, UserX } from "lucide-
 import { MetricCard } from "@/components/common/MetricCard";
 import { PageHeader } from "@/components/common/PageHeader";
 import { AlertasBanner } from "@/components/common/AlertasBanner";
+import { AtualizacaoAutomatica } from "@/components/dashboard/AtualizacaoAutomatica";
 import { WorkQueueCard } from "@/components/dashboard/WorkQueueCard";
 import { AtribuirResponsavelSelect } from "@/components/dashboard/AtribuirResponsavelSelect";
 import { IndicadoresDesempenho } from "@/components/dashboard/IndicadoresDesempenho";
@@ -23,7 +24,7 @@ import {
 import { carregarCamadaDesempenho } from "@/lib/indicadores/desempenho";
 import { lerFiltrosDoPainel } from "@/lib/domain/indicadores/painelDemanda";
 import { carregarPainelDemanda } from "@/lib/indicadores/painelDemanda";
-import { carregarFornecedores } from "@/lib/indicadores/fornecedores";
+import { carregarFornecedores, carregarOrcamentos } from "@/lib/indicadores/fornecedores";
 import {
   carregarCamadaAcao,
   contarProcessosDoUsuario,
@@ -64,13 +65,14 @@ export default async function DashboardPage({
   // Filtros do painel de demanda: ficam na URL; valor fora do esperado é ignorado.
   const { ano: anoPedido, categoria: categoriaPedida } = lerFiltrosDoPainel(params);
 
-  const [acao, desempenho, usuarios, alertas, demanda, fornecedores] = await Promise.all([
+  const [acao, desempenho, usuarios, alertas, demanda, fornecedores, orcamentos] = await Promise.all([
     carregarCamadaAcao(escopo, user.id, agora),
     carregarCamadaDesempenho(periodo, escopo, user.id, agora),
     listarUsuariosAtribuiveis(),
     buscarAlertas(),
     carregarPainelDemanda({ ano: anoPedido, categoria: categoriaPedida }),
     carregarFornecedores(),
+    carregarOrcamentos(),
   ]);
 
   const { resumo } = acao;
@@ -85,6 +87,7 @@ export default async function DashboardPage({
 
   return (
     <div className="dashboard-3d space-y-6">
+      <AtualizacaoAutomatica />
       <PageHeader
         title="Dashboard"
         description="O que fazer agora e como a pesquisa de preços está andando."
@@ -108,6 +111,7 @@ export default async function DashboardPage({
         <PainelDemandaDivisao
           resultado={demanda}
           fornecedores={fornecedores}
+          orcamentos={orcamentos}
           pendencias={
             <PendenciasDaFila
               respostasAConfirmar={acao.emails.respostasAConfirmar}

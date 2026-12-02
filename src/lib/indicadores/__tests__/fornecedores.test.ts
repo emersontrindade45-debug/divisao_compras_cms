@@ -73,7 +73,7 @@ describe("carregarFornecedores", () => {
     expect(await (await carregar())()).toMatchObject({ estado: "indisponivel", motivo: expect.stringContaining("Cabeçalho") });
   });
 
-  it("guarda 1 hora, não guarda falha e junta leituras simultâneas", async () => {
+  it("guarda 5 minutos, não guarda falha e junta leituras simultâneas", async () => {
     vi.useFakeTimers();
     const carregarFornecedores = await carregar();
     lerAba.mockRejectedValueOnce(new Error("503")).mockResolvedValue([CAB, JAN]);
@@ -81,8 +81,8 @@ describe("carregarFornecedores", () => {
     expect((await carregarFornecedores()).estado).toBe("ok"); // a falha não ficou no cache
     expect(lerAba).toHaveBeenCalledTimes(2);
     await carregarFornecedores();
-    expect(lerAba).toHaveBeenCalledTimes(2); // dentro da hora: do cache
-    vi.advanceTimersByTime(3_600_000 - 1);
+    expect(lerAba).toHaveBeenCalledTimes(2); // dentro do prazo: do cache
+    vi.advanceTimersByTime(300_000 - 1);
     await carregarFornecedores();
     expect(lerAba).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(1);
@@ -95,5 +95,52 @@ describe("carregarFornecedores", () => {
     lerAba.mockResolvedValue([CAB, JAN]);
     await Promise.all([carregarFornecedores(), carregarFornecedores()]);
     expect(lerAba).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("carregarOrcamentos", () => {
+  const TABELA = [
+    ["ORÇAMENTOS ENTREGUES — atualizado em 02/12/2026 15:38"],
+    [],
+    ["Ano", "E-mails com orçamento", "Orçamentos entregues", "E-mails de correção ou reenvio", "Entregas que tiveram correção", "Origem"],
+    ["2025", "791", "508", "283", "176", "automático"],
+    ["2026", "1.445", "1.306", "139", "61", "automático"],
+    [],
+    ["Mês", "E-mails com orçamento"],
+    ["2026-01", "x"],
+  ];
+  beforeEach(() => {
+    lerAba.mockReset();
+    process.env.LEVANTAMENTO_GMAIL_PLANILHA_ID = ID;
+  });
+  const modulo = async () => {
+    vi.resetModules();
+    return import("../fornecedores");
+  };
+
+  it("lê só a tabela por ano da aba “Orçamentos”", async () => {
+    lerAba.mockResolvedValue(TABELA);
+    const r = await (await modulo()).carregarOrcamentos();
+    expect(lerAba).toHaveBeenCalledWith(ID, "Orçamentos");
+    expect(r).toMatchObject({ estado: "ok", situacao: "atualizado em 02/12/2026 15:38" });
+    expect(r.estado === "ok" && r.anos.map((a) => [a.ano, a.entregas])).toEqual([[2025, 508], [2026, 1306]]);
+  });
+
+  it.each([
+    ["soma que não fecha", [TABELA[0], TABELA[2], ["2025", "10", "5", "4", "1"]], "não somam"],
+    ["célula vazia", [TABELA[0], TABELA[2], ["2025", "10", "", "4", "1"]], "não é número"],
+    ["sem anos", [TABELA[0], TABELA[2]], "nenhum ano"],
+    ["outro cabeçalho", [["x"]], "Cabeçalho"],
+  ])("%s vira indisponível, nunca zero", async (_nome, linhas, motivo) => {
+    lerAba.mockResolvedValue(linhas);
+    expect(await (await modulo()).carregarOrcamentos()).toMatchObject({ estado: "indisponivel", motivo: expect.stringContaining(motivo) });
+  });
+
+  it("cada aba tem o seu cache: uma não devolve o resultado da outra", async () => {
+    const m = await modulo();
+    lerAba.mockImplementation(async (_id: string, aba: string) => (aba === "Orçamentos" ? TABELA : [CAB, JAN]));
+    expect(await m.carregarFornecedores()).toHaveProperty("meses");
+    expect(await m.carregarOrcamentos()).toHaveProperty("anos");
+    expect(lerAba).toHaveBeenCalledTimes(2);
   });
 });

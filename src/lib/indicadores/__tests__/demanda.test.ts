@@ -29,7 +29,7 @@ describe("baixarCsv", () => {
     expect(url).toBe(`https://docs.google.com/spreadsheets/d/${ID}/export?format=csv`);
     expect(init?.signal).toBeInstanceOf(AbortSignal);
     expect((init as { next?: { revalidate: number } }).next?.revalidate).toBe(CACHE_SEGUNDOS);
-    expect(CACHE_SEGUNDOS).toBe(3600);
+    expect(CACHE_SEGUNDOS).toBe(300);
     expect(PRAZO_LEITURA_MS).toBeLessThanOrEqual(15_000);
   });
 

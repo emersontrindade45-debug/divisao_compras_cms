@@ -10,6 +10,7 @@ import {
   FornecedoresDemanda,
   type FornecedoresNoPainel,
 } from "@/components/dashboard/FornecedoresDemanda";
+import type { ResultadoOrcamentos } from "@/lib/indicadores/fornecedores";
 import { Input } from "@/components/ui/input";
 import {
   Sheet,
@@ -121,11 +122,13 @@ export function PainelDemandaInterativo({
   painel,
   noSistema,
   fornecedores,
+  orcamentos,
   pendencias,
 }: {
   painel: PainelDemanda;
   noSistema: Record<string, ProcessoNoSistema>;
   fornecedores: FornecedoresNoPainel;
+  orcamentos: ResultadoOrcamentos;
   /** Painel de pendências da fila, desenhado pela página (vem do banco); fica ao lado de "O que mudou". */
   pendencias?: React.ReactNode;
 }) {
@@ -312,7 +315,7 @@ export function PainelDemandaInterativo({
         onAbrir={(chave) => setVisao({ tipo: "processo", chave, voltarPara: null })}
       />
 
-      <FornecedoresDemanda dados={fornecedores} />
+      <FornecedoresDemanda dados={fornecedores} orcamentos={orcamentos} />
 
       <Sheet open={visao !== null} onOpenChange={(aberto) => !aberto && setVisao(null)}>
         <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-xl">
@@ -339,7 +342,7 @@ export function PainelDemandaInterativo({
   );
 }
 
-/** 5º indicador: retorno útil dos fornecedores (recusa + dúvida), com o orçamento à parte e sem comparativo. */
+/** 5º indicador: retorno útil dos fornecedores (recusa + dúvida), com as respondidas com orçamento à parte. */
 function RetornoUtil({ fornecedores }: { fornecedores: FornecedoresNoPainel }) {
   let valor = "—";
   let nota = "";
@@ -347,8 +350,8 @@ function RetornoUtil({ fornecedores }: { fornecedores: FornecedoresNoPainel }) {
   if (fornecedores.estado === "ok") {
     const r = fornecedores.resumo;
     valor = r.retornoFirme === null ? "—" : pct(r.retornoFirme);
-    extra = r.retornoOrcamento === null ? null : `+ orçamento ${pct(r.retornoOrcamento)}`;
-    nota = `recusa + dúvida em ${r.destinatarios.toLocaleString("pt-BR")} contatos; orçamento separado`;
+    extra = r.retornoOrcamento === null ? null : `+ respondidas com orçamento ${pct(r.retornoOrcamento)}`;
+    nota = `recusa + dúvida em ${r.destinatarios.toLocaleString("pt-BR")} consultas; as respondidas com orçamento à parte`;
   } else if (fornecedores.estado === "sem_dados") {
     nota = `O Levantamento não tem dados de ${fornecedores.ano}.`;
   } else if (fornecedores.estado === "indisponivel") {
@@ -369,9 +372,6 @@ function RetornoUtil({ fornecedores }: { fornecedores: FornecedoresNoPainel }) {
           {extra && <span className="text-xs text-muted-foreground">{extra}</span>}
         </div>
         <p className="text-xs text-muted-foreground">{nota}</p>
-        {fornecedores.estado === "ok" && (
-          <Badge className="bg-warning/15 text-warning-strong">orçamento em validação</Badge>
-        )}
       </CardContent>
     </Card>
   );

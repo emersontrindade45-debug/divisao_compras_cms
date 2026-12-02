@@ -6,6 +6,9 @@ import { describe, expect, it } from "vitest";
 type Linha = { data: Date; fornecedor: string; processo: string; fio: string };
 type Contagem = { anos: Record<string, number[]>; meses: Record<string, number[]> };
 
+type Msg = { id?: string; data?: Date; de?: string; assunto?: string; anexos?: string[]; corpo?: string; nosso?: boolean; automatica?: boolean };
+type Fio = { id: string; etiquetas: string[]; mensagens: Msg[] };
+
 const contexto = vm.createContext({});
 vm.runInContext(readFileSync(join(__dirname, "..", "orcamentosEntregues.gs"), "utf8"), contexto);
 const c = contexto as unknown as {
@@ -14,6 +17,9 @@ const c = contexto as unknown as {
   oeProcesso_: (assunto: string) => string;
   oeContar_: (l: Linha[], mesDe: (d: Date) => string) => Contagem;
   oeTabela_: (k: Contagem, quando: string) => unknown[][];
+  oeAvaliarFio_: (f: Fio) => unknown[][];
+  oeSubstituir_: (l: unknown[][], lidos: Record<string, number>, novas: unknown[][]) => unknown[][];
+  OE_CORTE_MS: number;
 };
 
 const eh = (anexos: string[], respondeEnvio = false, corpo = "segue anexo") =>
@@ -79,5 +85,67 @@ describe("orçamentos entregues — contagem", () => {
     const t = c.oeTabela_(c.oeContar_([linha("2026-01-01")], mesDe), "hoje");
     expect(t.every((l) => l.length === 6)).toBe(true);
     expect(t.map((l) => l[0])).toEqual(expect.arrayContaining([2021, 2024, 2026, "2026-01"]));
+  });
+});
+
+describe("orçamentos entregues — etiquetas e corte", () => {
+  const msg = (id: string, anexos: string[], dia = "2026-12-01", extra: Msg = {}): Msg => ({
+    id,
+    data: new Date(dia),
+    de: "ana@empresa.test",
+    assunto: "Proc. 11/2026",
+    anexos,
+    corpo: "segue",
+    ...extra,
+  });
+  const ids = (etiquetas: string[], ...mensagens: Msg[]) =>
+    c.oeAvaliarFio_({ id: "f", etiquetas, mensagens }).map((l) => l[0]);
+
+  it("o corte é o mesmo do cotacoesAuto.gs", () => {
+    const fonte = readFileSync(join(__dirname, "..", "cotacoesAuto.gs"), "utf8");
+    expect(fonte).toContain("var CA_CORTE_MS = Date.UTC(2026, 10, 26, 15, 42, 47)");
+    expect(c.OE_CORTE_MS).toBe(Date.UTC(2026, 10, 26, 15, 42, 47));
+  });
+
+  it("até o corte não conta; a resposta ao envio antigo vale depois dele", () => {
+    expect(ids([], { nosso: true }, msg("velha", ["scan.pdf"], "2026-11-01"), msg("nova", ["scan.pdf"]))).toEqual(["nova"]);
+  });
+
+  it("etiqueta Orçamento aceita qualquer documento, e o corpo quando não há documento", () => {
+    expect(ids([], msg("a", ["scan.pdf"]))).toEqual([]);
+    expect(ids(["Orçamento"], msg("a", ["scan.pdf"]))).toEqual(["a"]);
+    expect(ids(["Orçamento"], msg("a", []), msg("b", []))).toEqual(["a"]);
+    expect(ids(["Orçamento"], msg("a", []), msg("b", ["scan.pdf"]))).toEqual(["b"]);
+  });
+
+  it("Recusa, Dúvida e Confirmação só deixam passar anexo nomeado como orçamento", () => {
+    for (const e of ["Recusa", "Dúvida", "Confirmação"]) {
+      expect(ids([e], { nosso: true }, msg("a", ["scan.pdf"]))).toEqual([]);
+      expect(ids([e], msg("b", ["proposta.pdf"]))).toEqual(["b"]);
+    }
+  });
+
+  it("marketing não conta nada; etiquetas em conflito voltam à regra", () => {
+    expect(ids(["Ruído - Marketing"], msg("a", ["proposta.pdf"]))).toEqual([]);
+    expect(ids(["Orçamento", "Dúvida"], msg("a", ["scan.pdf"]), msg("b", ["proposta.pdf"]))).toEqual(["b"]);
+  });
+
+  it("mensagem nossa ou automática não é entrega", () => {
+    expect(ids(["Orçamento"], { nosso: true }, { automatica: true })).toEqual([]);
+  });
+
+  it("processo vem da etiqueta única; com duas, do assunto", () => {
+    const processo = (etiquetas: string[]) =>
+      c.oeAvaliarFio_({ id: "f", etiquetas, mensagens: [msg("a", ["proposta.pdf"])] })[0]![3];
+    expect(processo(["Processos/0077-2026"])).toBe("77/2026");
+    expect(processo(["Processos/77-2026", "Processos/78-2026"])).toBe("11/2026");
+  });
+
+  it("releitura nunca tira linha anterior ao corte e troca as posteriores", () => {
+    const velha = ["v", new Date("2026-01-01"), "x", "1/2026", "f"];
+    const sai = ["s", new Date("2026-12-01"), "x", "1/2026", "f"];
+    const outra = ["o", new Date("2026-12-01"), "x", "1/2026", "g"];
+    const nova = ["n", new Date("2026-12-02"), "x", "1/2026", "f"];
+    expect(c.oeSubstituir_([velha, sai, outra], { f: 1 }, [nova, nova]).map((l) => l[0])).toEqual(["v", "o", "n"]);
   });
 });

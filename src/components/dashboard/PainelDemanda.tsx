@@ -4,7 +4,7 @@ import { FiltrosPainelDemanda } from "@/components/dashboard/FiltrosPainelDemand
 import { dataBr, rotuloDaCategoria } from "@/lib/domain/indicadores/formatosPainel";
 import type { CategoriaProcesso } from "@/lib/domain/indicadores/painelDemanda";
 import type { ResultadoPainelDemanda } from "@/lib/indicadores/painelDemanda";
-import type { ResultadoFornecedores } from "@/lib/indicadores/fornecedores";
+import type { ResultadoFornecedores, ResultadoOrcamentos } from "@/lib/indicadores/fornecedores";
 import { resumirFornecedores } from "@/lib/domain/indicadores/fornecedoresLevantamento";
 import type { FornecedoresNoPainel } from "@/components/dashboard/FornecedoresDemanda";
 
@@ -27,10 +27,12 @@ const numero = (n: number) => n.toLocaleString("pt-BR");
 export function PainelDemandaDivisao({
   resultado,
   fornecedores = { estado: "nao_configurada" },
+  orcamentos = { estado: "nao_configurada" },
   pendencias,
 }: {
   resultado: ResultadoPainelDemanda;
   fornecedores?: ResultadoFornecedores;
+  orcamentos?: ResultadoOrcamentos;
   pendencias?: React.ReactNode;
 }) {
   if (resultado.estado === "nao_configurada") {
@@ -97,14 +99,15 @@ export function PainelDemandaDivisao({
           painel={painel}
           noSistema={noSistema}
           fornecedores={fornecedoresDoAno(fornecedores, painel.ano)}
+          orcamentos={orcamentos}
           pendencias={pendencias}
         />
       )}
 
       <p className="text-xs text-muted-foreground">
-        Última remessa em {dataBr(painel.hoje)}. Planilha atualizada de hora em hora; leitura{" "}
+        Última remessa em {dataBr(painel.hoje)}. Esta tela se atualiza sozinha a cada 5 minutos; leitura{" "}
         {fonte === "api" ? "pela conta de serviço do Google" : "pelo link público (reserva)"},
-        guardada por 1 hora.
+        guardada por até 5 minutos.
         {descartadas > 0 &&
           ` ${numero(descartadas)} linha(s) ignorada(s) por formato não reconhecido.`}
         {duplicadas > 0 && ` ${numero(duplicadas)} remessa(s) repetida(s) contada(s) uma vez.`}

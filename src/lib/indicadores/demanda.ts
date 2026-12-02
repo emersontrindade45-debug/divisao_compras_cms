@@ -12,7 +12,7 @@ import { db } from "@/lib/db";
  */
 
 export const PRAZO_LEITURA_MS = 10_000;
-export const CACHE_SEGUNDOS = 3600;
+export const CACHE_SEGUNDOS = 300;
 /** Teto do corpo: a planilha tem ~55 KB; acima disso algo está errado (ou não é CSV). */
 const MAX_BYTES = 5_000_000;
 /** Ids de planilha do Google: letras, dígitos, "-" e "_". Barra o que poderia alterar a URL. */

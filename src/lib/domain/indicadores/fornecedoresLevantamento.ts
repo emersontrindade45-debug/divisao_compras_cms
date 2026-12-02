@@ -2,9 +2,8 @@
  * Fornecedores e cotações por e-mail no painel de demanda (M30.e, etapa 4). Lê a aba "Por mês" da planilha do
  * Levantamento (Gmail → planilha, uma por ano) e resume o retorno dos fornecedores. Puro: recebe as linhas lidas.
  *
- * Retorno útil = recusa + dúvida sobre os destinatários contatados ("firme": a classificação foi conferida e acertou
- * 100% na amostra). Orçamento fica separado ("em validação": 6 de 10 na amostra, os erros tinham PDF anexo) — somar
- * os dois esconderia que uma das parcelas ainda não foi provada.
+ * Retorno útil = recusa + dúvida sobre os destinatários contatados. "Orçamento" aqui é consulta respondida com
+ * orçamento e fica separado; os orçamentos ENTREGUES (fornecedor × processo) são outra medida (`orcamentosEntregues.ts`).
  */
 
 export interface MesFornecedor {
@@ -115,7 +114,7 @@ export interface ResumoFornecedores {
   devolvidoOutro: number;
   /** (recusa + dúvida) ÷ destinatários; null sem destinatários. */
   retornoFirme: number | null;
-  /** orçamento ÷ destinatários — separado porque a classe ainda está em validação. */
+  /** consultas respondidas com orçamento ÷ destinatários. */
   retornoOrcamento: number | null;
   /** Mês com mais endereços errados (null se nenhum teve). */
   picoEnderecoErrado: { mes: string; quantidade: number } | null;

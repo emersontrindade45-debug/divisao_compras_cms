@@ -345,12 +345,12 @@ describe("FiltrosPainelDemanda", () => {
     const renderiza = (f: Parameters<typeof PainelDemandaDivisao>[0]["fornecedores"], ano = 2026) =>
       render(<PainelDemandaDivisao resultado={ok({ ano })} fornecedores={f} />);
 
-    it("5º indicador: recusa + dúvida sobre os contatos, com orçamento à parte e selo", () => {
+    it("5º indicador: recusa + dúvida sobre os contatos, com as respondidas com orçamento à parte e sem selo", () => {
       renderiza({ estado: "ok", meses, inconsistentes: [] });
       const kpi = screen.getByLabelText("Retorno útil dos fornecedores");
       expect(within(kpi).getByText("10,0%")).toBeInTheDocument(); // (12+8)/200
-      expect(within(kpi).getByText("+ orçamento 5,0%")).toBeInTheDocument();
-      expect(within(kpi).getByText("orçamento em validação")).toBeInTheDocument();
+      expect(within(kpi).getByText("+ respondidas com orçamento 5,0%")).toBeInTheDocument();
+      expect(document.body.textContent).not.toMatch(/em validação|firme|estimad/i);
     });
 
     it("sem planilha configurada ou com falha: nunca mostra número", () => {
@@ -375,6 +375,35 @@ describe("FiltrosPainelDemanda", () => {
       renderiza({ estado: "ok", meses, inconsistentes: ["2026-02"] });
       expect(screen.getByText(/2026-02 as classes não somam/)).toBeInTheDocument();
       expect(screen.getByText(/Fornecedores e cotações por e-mail/).closest("details")!.className).toContain("print:hidden");
+    });
+  });
+  describe("orçamentos entregues", () => {
+    const secao = () => screen.getByRole("heading", { name: "Orçamentos entregues por ano" }).parentElement!;
+
+    it("mostra todos os anos, mesmo com “Por mês” indisponível e outro ano filtrado", () => {
+      render(
+        <PainelDemandaDivisao
+          resultado={ok({ ano: 2025 })}
+          fornecedores={{ estado: "indisponivel", motivo: "x" }}
+          orcamentos={{
+            estado: "ok",
+            situacao: "atualizado em 02/12/2026 15:38",
+            anos: [
+              { ano: 2025, emails: 791, entregas: 508, correcoes: 283, entregasCorrigidas: 176 },
+              { ano: 2026, emails: 1445, entregas: 1306, correcoes: 139, entregasCorrigidas: 61 },
+            ],
+          }}
+        />,
+      );
+      const linhas = within(secao()).getAllByRole("row").map((l) => l.textContent);
+      expect(linhas.slice(1)).toEqual(["2025508791283176", "20261.3061.44513961"]);
+      expect(within(secao()).getByText(/atualizado em 02\/12\/2026 15:38/)).toBeInTheDocument();
+    });
+
+    it("falha mostra o motivo, sem tabela", () => {
+      render(<PainelDemandaDivisao resultado={ok()} orcamentos={{ estado: "indisponivel", motivo: "Sem aba." }} />);
+      expect(within(secao()).getByRole("status")).toHaveTextContent("Sem aba.");
+      expect(within(secao()).queryByRole("table")).not.toBeInTheDocument();
     });
   });
   describe("pendências da fila (etapa 5)", () => {

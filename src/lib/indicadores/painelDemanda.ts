@@ -32,7 +32,7 @@ import {
  * Fail-visible (§9.93): aba com cabeçalho irreconhecível NÃO cai para a reserva nem some do total — a
  * leitura inteira vira "indisponível" com o motivo. Só a falha de ACESSO (não a de conteúdo) usa a reserva.
  *
- * Cache de 1 hora na memória da instância (a API autenticada não passa pelo cache de `fetch` do Next).
+ * Cache de 5 minutos (`CACHE_SEGUNDOS`) na memória da instância (a API autenticada não passa pelo cache de `fetch` do Next).
  */
 
 const ABA_DE_ANO = /^Remessas (\d{4})$/;

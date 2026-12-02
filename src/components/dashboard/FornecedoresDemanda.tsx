@@ -1,6 +1,7 @@
 import { pct, proporcaoEmPct, MESES_CURTOS } from "@/lib/domain/indicadores/formatosPainel";
 import type { ResumoFornecedores } from "@/lib/domain/indicadores/fornecedoresLevantamento";
 import { Card, CardContent } from "@/components/ui/card";
+import type { ResultadoOrcamentos } from "@/lib/indicadores/fornecedores";
 
 /** O que o painel sabe dos fornecedores: resumo do ano, "sem dados" ou o motivo de não ter lido. */
 export type FornecedoresNoPainel =
@@ -11,18 +12,25 @@ export type FornecedoresNoPainel =
 
 const n = (x: number) => x.toLocaleString("pt-BR");
 
-/** Seção recolhível "Fornecedores e cotações por e-mail" (fonte: planilha do Levantamento, Gmail). */
-export function FornecedoresDemanda({ dados }: { dados: FornecedoresNoPainel }) {
+/** Seção recolhível "Fornecedores e cotações por e-mail" (fonte: planilha de métricas, Gmail). */
+export function FornecedoresDemanda({
+  dados,
+  orcamentos,
+}: {
+  dados: FornecedoresNoPainel;
+  orcamentos: ResultadoOrcamentos;
+}) {
   return (
     <details className="group rounded-xl border bg-card print:hidden">
       <summary className="cursor-pointer select-none px-4 py-3 text-sm font-semibold">
         Fornecedores e cotações por e-mail{" "}
         <span className="ml-1 font-normal text-muted-foreground">
-          fonte: Levantamento (Gmail) · orçamento em validação
+          fonte: planilha “Compras — Base de Dados” (Gmail)
         </span>
       </summary>
       <div className="space-y-3 border-t px-4 py-4">
         <Conteudo dados={dados} />
+        <OrcamentosEntregues dados={orcamentos} />
       </div>
     </details>
   );
@@ -77,7 +85,7 @@ function Conteudo({ dados }: { dados: FornecedoresNoPainel }) {
                     <div
                       className="w-full bg-warning/70"
                       style={{ height: `${proporcaoEmPct(orc, maximo)}%` }}
-                      title={`${MESES_CURTOS[mes - 1]}: orçamento (em validação) ${pct(orc)}`}
+                      title={`${MESES_CURTOS[mes - 1]}: respondidas com orçamento ${pct(orc)}`}
                     />
                     <div
                       className="w-full rounded-b-sm bg-primary"
@@ -91,12 +99,12 @@ function Conteudo({ dados }: { dados: FornecedoresNoPainel }) {
             })}
           </div>
           <p className="flex flex-wrap gap-x-4 text-xs text-muted-foreground">
-            <span><span aria-hidden className="mr-1 inline-block size-2.5 rounded-sm bg-primary" />Recusa + dúvida (firme)</span>
-            <span><span aria-hidden className="mr-1 inline-block size-2.5 rounded-sm bg-warning/70" />Orçamento (em validação)</span>
+            <span><span aria-hidden className="mr-1 inline-block size-2.5 rounded-sm bg-primary" />Recusa + dúvida</span>
+            <span><span aria-hidden className="mr-1 inline-block size-2.5 rounded-sm bg-warning/70" />Consultas respondidas com orçamento</span>
           </p>
           <table className="sr-only">
             <caption>Retorno útil por mês</caption>
-            <thead><tr><th>Mês</th><th>Recusa + dúvida</th><th>Orçamento</th></tr></thead>
+            <thead><tr><th>Mês</th><th>Recusa + dúvida</th><th>Consultas respondidas com orçamento</th></tr></thead>
             <tbody>
               {r.meses.map((m) => (
                 <tr key={m.mes}>
@@ -116,7 +124,7 @@ function Conteudo({ dados }: { dados: FornecedoresNoPainel }) {
                 <tr><td>E-mails de solicitação</td><td><strong>{n(r.emails)}</strong></td></tr>
                 <tr><td>Destinatários contatados</td><td><strong>{n(r.destinatarios)}</strong></td></tr>
                 <tr><td>Recusa + dúvida</td><td><strong>{n(r.recusa + r.duvida)}</strong> ({r.retornoFirme === null ? "—" : pct(r.retornoFirme)})</td></tr>
-                <tr><td>Orçamento (em validação)</td><td><strong>{n(r.orcamento)}</strong> ({r.retornoOrcamento === null ? "—" : pct(r.retornoOrcamento)})</td></tr>
+                <tr><td>Consultas respondidas com orçamento</td><td><strong>{n(r.orcamento)}</strong> ({r.retornoOrcamento === null ? "—" : pct(r.retornoOrcamento)})</td></tr>
                 <tr><td>Só confirmaram recebimento</td><td>{n(r.outra)}</td></tr>
                 <tr><td>Sem resposta</td><td>{n(r.semResposta)}</td></tr>
                 <tr><td>Endereço errado</td><td><strong>{n(r.enderecoErrado)}</strong></td></tr>
@@ -129,9 +137,60 @@ function Conteudo({ dados }: { dados: FornecedoresNoPainel }) {
       <p className="text-xs text-muted-foreground">
         {r.picoEnderecoErrado &&
           `Maior pico de endereços errados: ${MESES_CURTOS[Number(r.picoEnderecoErrado.mes.slice(5, 7)) - 1]} (${n(r.picoEnderecoErrado.quantidade)}). `}
-        A captura dos e-mails foi conferida por inteiro. Recusa, dúvida e causa da devolução acertaram 100% na amostra
-        conferida; “orçamento” acertou 6 de 10 (os erros tinham PDF anexo), por isso aparece separado.
+        “Consultas respondidas com orçamento” conta cada fornecedor consultado num pedido de orçamento; é uma medida
+        diferente de “Orçamentos entregues”.
       </p>
     </>
+  );
+}
+
+/** Orçamentos entregues por ano. Independe do ano filtrado e da aba "Por mês". */
+function OrcamentosEntregues({ dados }: { dados: ResultadoOrcamentos }) {
+  return (
+    <section aria-labelledby="orcamentos-entregues" className="space-y-2">
+      <h3 id="orcamentos-entregues" className="text-sm font-medium">
+        Orçamentos entregues por ano
+      </h3>
+      {dados.estado === "nao_configurada" ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          A planilha de métricas ainda não foi configurada neste ambiente.
+        </p>
+      ) : dados.estado === "indisponivel" ? (
+        <p role="status" className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
+          Não foi possível carregar os orçamentos entregues agora. {dados.motivo}
+        </p>
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-muted-foreground">
+                <tr>
+                  <th className="py-1 pr-4 font-medium">Ano</th>
+                  <th className="py-1 pr-4 text-right font-medium">Orçamentos entregues</th>
+                  <th className="py-1 pr-4 text-right font-medium">E-mails com orçamento</th>
+                  <th className="py-1 pr-4 text-right font-medium">Correções ou reenvios</th>
+                  <th className="py-1 text-right font-medium">Entregas com correção</th>
+                </tr>
+              </thead>
+              <tbody className="tabular-nums">
+                {dados.anos.map((a) => (
+                  <tr key={a.ano} className="border-t">
+                    <td className="py-1 pr-4">{a.ano}</td>
+                    <td className="py-1 pr-4 text-right font-semibold">{n(a.entregas)}</td>
+                    <td className="py-1 pr-4 text-right">{n(a.emails)}</td>
+                    <td className="py-1 pr-4 text-right">{n(a.correcoes)}</td>
+                    <td className="py-1 text-right">{n(a.entregasCorrigidas)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Uma entrega por fornecedor e processo; os e-mails seguintes são correção ou reenvio.
+            {dados.situacao && ` Planilha: ${dados.situacao}.`}
+          </p>
+        </>
+      )}
+    </section>
   );
 }

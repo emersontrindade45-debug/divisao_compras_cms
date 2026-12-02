@@ -192,7 +192,7 @@ describe("carregarPainelDemanda", () => {
     });
   });
 
-  it("cache de 1 hora: a segunda leitura não vai ao Google; passada a hora, vai", async () => {
+  it("cache de 5 minutos: a segunda leitura não vai ao Google; passado o prazo, vai", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-24T12:00:00Z"));
     comApi(abas());
@@ -200,10 +200,10 @@ describe("carregarPainelDemanda", () => {
     await carregarPainel();
     await carregarPainel({ ano: 2025 }); // outro ano, mesma planilha: reaproveita a leitura
     expect(mocks.obterPlanilha).toHaveBeenCalledTimes(1);
-    vi.setSystemTime(new Date("2026-11-24T12:59:00Z"));
+    vi.setSystemTime(new Date("2026-11-24T12:04:59Z"));
     await carregarPainel();
     expect(mocks.obterPlanilha).toHaveBeenCalledTimes(1);
-    vi.setSystemTime(new Date("2026-11-24T13:00:00Z")); // exatamente 1 hora: já venceu
+    vi.setSystemTime(new Date("2026-11-24T12:05:00Z")); // exatamente 5 minutos: já venceu
     await carregarPainel();
     expect(mocks.obterPlanilha).toHaveBeenCalledTimes(2);
   });
