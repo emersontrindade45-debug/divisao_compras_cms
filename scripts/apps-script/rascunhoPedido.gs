@@ -18,6 +18,15 @@
  *   Destinatários = linhas da aba "Fornecedores" cuja coluna "Processos Cotação" tem o processo + os extras,
  *   menos quem já recebeu este processo, menos endereços que já voltaram como inexistentes.
  *
+ * FORMATAÇÃO PADRÃO (rascunho-modelo): crie no Gmail da compras@ UM rascunho com o assunto "MODELO PEDIDO",
+ *   sem destinatário, formatado como o e-mail oficial (negrito, cores, logotipo, assinatura). Onde o texto muda,
+ *   escreva {{PROCESSO}}, {{OBJETO}}, {{PRAZO}} (obrigatórios), {{FINALIDADE}} e {{OBJETO_CURTO}} (opcionais).
+ *   Para outro campo variável, crie uma coluna DEPOIS de "Rascunhos" (título "Local de entrega" →
+ *   {{LOCAL_DE_ENTREGA}}).
+ *   O script copia o corpo desse rascunho e preenche os campos; o modelo não é alterado. O assunto continua o
+ *   fixo (a leitura automática depende dele) e os anexos continuam vindo da coluna "Anexos". Sem o modelo,
+ *   sai o texto simples.
+ *
  * INSTALAÇÃO (uma vez, logado como compras@, depois de `cotacoesSincronizar` ter criado a planilha):
  *   1. Colar este arquivo no projeto (arquivo "rascunhoPedido") e salvar.
  *   2. Rodar `rascunhoPrepararAba` (cria a aba "Pedidos"; pede autorização do Drive por causa dos anexos).
@@ -34,10 +43,11 @@ var RP_COL = ["Processo (N/AAAA)", "Objeto curto (vai no assunto)", "Objeto comp
   "Anexos (links do Drive, um por linha)", "Destinatários extras (e-mails)", "Reenviar a quem já recebeu este processo?",
   "Gerar rascunho?", "Situação (preenchida pelo script)", "Destinatários", "Rascunhos"];
 var RP_I_GERAR = 8; // base 0
-var RP_LOTE = 400; // o Gmail aceita até 500 destinatários externos por mensagem; 400 deixa folga
+var RP_LOTE = 250; // acima de uns 10 mil caracteres a leitura do campo vem cortada; 250 endereços fica abaixo disso
 var RP_MAX_ANEXOS_BYTES = 18 * 1024 * 1024; // o limite do Gmail é 25 MB já codificado (a codificação acrescenta ~1/3)
 var RP_GATILHO_FUNCAO = "rascunhoAoEditar";
 var RP_NOME_REMETENTE = "Divisão de Compras - Câmara Municipal de Santos";
+var RP_ASSUNTO_MODELO = "MODELO PEDIDO"; // assunto do rascunho que serve de molde para a formatação
 
 // =====================================================================================================
 // PARTE PURA (sem Gmail/Planilha): é o que a suíte testa, junto com a parte pura de cotacoesAuto.gs.
@@ -46,6 +56,7 @@ var RP_NOME_REMETENTE = "Divisão de Compras - Câmara Municipal de Santos";
 
 var RP_FINALIDADES = ["Pesquisa de preços (estimativa)", "Compra direta", "Outra"];
 var RP_AVISO_DIARIO = 2000; // o Gmail limita 3.000 destinatários externos por dia na conta
+var RP_CAMPOS_OBRIGATORIOS = ["PROCESSO", "OBJETO", "PRAZO"]; // sem eles o modelo levaria o dado de um pedido antigo
 
 /** Finalidade digitada → o texto exato da lista (ou "" se não for nenhuma das três). */
 function rpFinalidade_(texto) {
@@ -57,6 +68,31 @@ function rpFinalidade_(texto) {
   return "";
 }
 
+/** Como o processo aparece no e-mail: com ponto de milhar ("12343/2026" → "12.343/2026"). */
+function rpProcessoEscrito_(processo) {
+  var partes = String(processo).replace(".", "").split("/");
+  if (Number(partes[0]) < 1000) return partes.join("/");
+  return String(Number(partes[0])).replace(/(\d{3})$/, ".$1") + "/" + partes[1];
+}
+
+/** Nome de campo a partir do texto do {{CAMPO}} ou do título da coluna. */
+function rpNomeCampo_(texto) {
+  return String(texto).replace(/&nbsp;/g, " ").trim().toUpperCase().replace(/\s+/g, "_");
+}
+
+/**
+ * Colunas acrescentadas DEPOIS de "Rascunhos" viram campos do modelo ("Local de entrega" → {{LOCAL_DE_ENTREGA}}).
+ * Célula vazia não entra: o campo aparece como desconhecido/sem valor e o rascunho não é criado.
+ */
+function rpCamposExtras_(titulos, linha) {
+  var campos = {};
+  for (var i = RP_COL.length; i < titulos.length; i++) {
+    var nome = rpNomeCampo_(titulos[i]), valor = String(linha[i] || "").trim();
+    if (nome && valor) campos[nome] = valor;
+  }
+  return campos;
+}
+
 /**
  * Confere uma linha da aba Pedidos. `p`: { processo, objetoCurto, objetoCompleto, finalidade, responderAte }
  * (textos como aparecem na tela). Devolve { erros: [...], escrito, chave, prazo: "aaaa-mm-dd", finalidade }.
@@ -65,8 +101,8 @@ function rpFinalidade_(texto) {
 function rpValidar_(p, hoje) {
   var erros = [];
   var processo = String(p.processo || "").trim();
-  var chave = /^\d{1,6}\/20\d{2}$/.test(processo) ? caChaveProcesso_(processo) : "";
-  if (!chave) erros.push("processo deve ser N/AAAA, sem ponto e sem espaço (ex.: 12148/2025)");
+  var chave = /^(\d{1,6}|\d{1,3}\.\d{3})\/20\d{2}$/.test(processo) ? caChaveProcesso_(processo) : "";
+  if (!chave) erros.push("processo deve ser N/AAAA, sem espaço (ex.: 12.343/2026)");
 
   var curto = String(p.objetoCurto || "").trim();
   if (curto === "") erros.push("falta o objeto curto");
@@ -87,12 +123,12 @@ function rpValidar_(p, hoje) {
   else if (prazo <= hoje) erros.push("\"responder até\" tem de ser depois de hoje");
   else if (caDiasEntre_(hoje, prazo) > 120) erros.push("\"responder até\" a mais de 120 dias");
 
-  return { erros: erros, escrito: processo, chave: chave, prazo: prazo || "", finalidade: finalidade };
+  return { erros: erros, escrito: chave ? rpProcessoEscrito_(processo) : processo, chave: chave, prazo: prazo || "", finalidade: finalidade };
 }
 
-/** Assunto fixo do modelo novo. É o que `caCamposDoEnvio_` lê de volta sem nenhum desvio. */
+/** Assunto no padrão da Divisão. É o que `caCamposDoEnvio_` lê de volta sem nenhum desvio. */
 function rpAssunto_(p, v) {
-  return "Solicitação de Orçamento - Proc. " + v.escrito + " - " + String(p.objetoCurto).trim() + " - Responder até " + caBr_(v.prazo);
+  return "Solicitação de Orçamento Proc. " + v.escrito + " - " + String(p.objetoCurto).trim() + " / Entrega: " + caBr_(v.prazo);
 }
 
 /** Corpo do modelo novo (texto simples). Os rótulos em maiúsculas são os que a leitura automática procura. */
@@ -173,6 +209,13 @@ function rpIdsDoDrive_(texto) {
   return ids;
 }
 
+/** Endereços da célula que NÃO são de um arquivo (pasta, outro site): nenhum anexo pode sumir calado. */
+function rpLinksSemArquivo_(texto) {
+  return String(texto || "").split(/[\r\n,;\s]+/).filter(function (parte) {
+    return /^(https?:|www\.)/i.test(parte) && rpIdsDoDrive_(parte).length === 0;
+  });
+}
+
 /** Texto da coluna "Situação" depois de criar o(s) rascunho(s). Só contagens — nenhum endereço. */
 function rpSituacao_(d, nRascunhos, nAnexos, totalNoProcesso, quando) {
   var partes = ["RASCUNHO CRIADO em " + quando + ": " + d.emails.length + " destinatário(s) em " + nRascunhos + " rascunho(s) (" +
@@ -193,6 +236,57 @@ function rpTotalNoProcesso_(jaConsultados, emails) {
   Object.keys(jaConsultados || {}).forEach(function (e) { todos[e] = 1; });
   emails.forEach(function (e) { todos[e] = 1; });
   return Object.keys(todos).length;
+}
+
+function rpEscaparHtml_(texto) {
+  return String(texto).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/\r?\n/g, "<br>");
+}
+
+/**
+ * Troca os {{CAMPOS}} do HTML do modelo pelos valores. O Gmail às vezes parte o campo com marcações no meio
+ * ("{{<b>PRAZO</b>}}"): as marcações são mantidas depois do valor, para o HTML continuar fechado.
+ * Devolve { html, faltando: obrigatórios ausentes, desconhecidos: campos que o script não conhece }.
+ */
+function rpPreencherModelo_(html, valores) {
+  var usados = {}, desconhecidos = [];
+  var saida = String(html).replace(/\{(?:<[^>]*>)*\{([^{}]*)\}(?:<[^>]*>)*\}/g, function (tudo, dentro) {
+    var nome = rpNomeCampo_(dentro.replace(/<[^>]*>/g, ""));
+    if (!Object.prototype.hasOwnProperty.call(valores, nome)) { desconhecidos.push(nome); return tudo; }
+    usados[nome] = 1;
+    return rpEscaparHtml_(valores[nome]) + (tudo.match(/<[^>]*>/g) || []).join("");
+  });
+  return { html: saida, faltando: RP_CAMPOS_OBRIGATORIOS.filter(function (c) { return !usados[c]; }), desconhecidos: desconhecidos };
+}
+
+/** O texto simples que acompanha o HTML (e que a leitura automática confere). */
+function rpTextoDoHtml_(html) {
+  return String(html)
+    .replace(/[\r\n]+/g, " ")
+    .replace(/<br\s*\/?>|<\/(?:div|p|li|tr|h[1-6])>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&quot;/g, "\"").replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&")
+    .replace(/[ \t]+\n/g, "\n").trim();
+}
+
+/**
+ * Imagens coladas no corpo do modelo (logotipo). O Gmail não informa o "cid" de cada anexo, então o par sai
+ * pelo nome (atributo alt) e, na falta dele, pela ordem. Devolve { cid: índice da imagem } ou null se faltar.
+ */
+function rpImagensDoModelo_(html, nomes) {
+  var mapa = {}, livres = nomes.map(function (_n, i) { return i; }), semPar = [];
+  (String(html).match(/<img\b[^>]*>/gi) || []).forEach(function (tag) {
+    var cid = /\ssrc="cid:([^"]+)"/i.exec(tag);
+    if (!cid || mapa.hasOwnProperty(cid[1])) return;
+    var alt = /\salt="([^"]*)"/i.exec(tag);
+    var i = alt ? nomes.indexOf(alt[1]) : -1;
+    if (i >= 0 && livres.indexOf(i) >= 0) { mapa[cid[1]] = i; livres.splice(livres.indexOf(i), 1); }
+    else { mapa[cid[1]] = -1; semPar.push(cid[1]); }
+  });
+  for (var k = 0; k < semPar.length; k++) {
+    if (!livres.length) return null;
+    mapa[semPar[k]] = livres.shift();
+  }
+  return mapa;
 }
 
 // =====================================================================================================
@@ -235,6 +329,12 @@ function rpBase_(planilha) {
 /** Baixa os anexos do Drive. Devolve { blobs, bytes, erro }: com `erro`, nenhum rascunho é criado. */
 function rpAnexos_(texto) {
   var blobs = [], bytes = 0;
+  var semArquivo = rpLinksSemArquivo_(texto);
+  if (semArquivo.length) {
+    return { blobs: [], bytes: 0, erro: /\/folders\//.test(semArquivo[0])
+      ? "há link de PASTA na coluna de anexos; use o link de cada ARQUIVO"
+      : "há link que não é de arquivo do Drive na coluna de anexos" };
+  }
   var ids = rpIdsDoDrive_(texto);
   if (String(texto || "").trim() !== "" && ids.length === 0) return { blobs: [], bytes: 0, erro: "não reconheci nenhum link do Drive na coluna de anexos" };
   for (var i = 0; i < ids.length; i++) {
@@ -248,6 +348,21 @@ function rpAnexos_(texto) {
   }
   if (bytes > RP_MAX_ANEXOS_BYTES) return { blobs: [], bytes: bytes, erro: "anexos somam " + Math.round(bytes / 1048576) + " MB; o limite prático é " + Math.round(RP_MAX_ANEXOS_BYTES / 1048576) + " MB" };
   return { blobs: blobs, bytes: bytes, erro: "" };
+}
+
+/** O rascunho-modelo: { modelo: { html, imagens } | null, erro }. */
+function rpLerModelo_() {
+  var achados = GmailApp.getDrafts().map(function (d) { return d.getMessage(); })
+    .filter(function (m) { return String(m.getSubject()).trim().toUpperCase() === RP_ASSUNTO_MODELO; });
+  if (!achados.length) return { modelo: null, erro: "" };
+  if (achados.length > 1) return { modelo: null, erro: "há " + achados.length + " rascunhos \"" + RP_ASSUNTO_MODELO + "\"; deixe só um" };
+  var html = achados[0].getBody();
+  var blobs = achados[0].getAttachments({ includeInlineImages: true, includeAttachments: false });
+  var mapa = rpImagensDoModelo_(html, blobs.map(function (b) { return b.getName(); }));
+  if (!mapa) return { modelo: null, erro: "não consegui copiar as imagens do modelo; apague e cole a imagem de novo no rascunho" };
+  var imagens = {};
+  Object.keys(mapa).forEach(function (cid) { imagens[cid] = blobs[mapa[cid]].copyBlob(); });
+  return { modelo: { html: html, imagens: imagens }, erro: "" };
 }
 
 /**
@@ -265,7 +380,9 @@ function rascunhoGerarPedidos() {
     if (n < 1) { Logger.log("Aba Pedidos sem linhas."); return; }
     var marcadas = aba.getRange(2, RP_I_GERAR + 1, n, 1).getValues();
     var reenviar = aba.getRange(2, 8, n, 1).getValues();
-    var textos = aba.getRange(2, 1, n, RP_COL.length).getDisplayValues();
+    var colunas = Math.max(aba.getLastColumn(), RP_COL.length);
+    var titulos = aba.getRange(1, 1, 1, colunas).getDisplayValues()[0];
+    var textos = aba.getRange(2, 1, n, colunas).getDisplayValues();
     var pendentes = [];
     marcadas.forEach(function (l, i) { if (l[0] === true) pendentes.push(i); });
     if (!pendentes.length) { Logger.log("Nenhuma linha marcada em \"Gerar rascunho?\"."); return; }
@@ -274,6 +391,7 @@ function rascunhoGerarPedidos() {
     var forn = caFornecedores_(relato);
     var base = rpBase_(planilha);
     var hoje = caHoje_();
+    var lido = rpLerModelo_();
     pendentes.forEach(function (i) {
       var linha = i + 2;
       var resultado = function (situacao, nDest, nRasc) {
@@ -298,11 +416,36 @@ function rascunhoGerarPedidos() {
       var anexos = rpAnexos_(t[5]);
       if (anexos.erro) { relato.recusados++; resultado("CORRIGIR e marcar de novo: " + anexos.erro + ".", "", ""); return; }
       var assunto = rpAssunto_(p, v), corpo = rpCorpo_(p, v);
+      var html = "", avisoModelo = "";
+      if (lido.erro) { relato.recusados++; resultado("CORRIGIR e marcar de novo: " + lido.erro + ".", "", ""); return; }
+      if (lido.modelo) {
+        var valores = rpCamposExtras_(titulos, t);
+        valores.PROCESSO = v.escrito;
+        valores.OBJETO = String(p.objetoCompleto).trim();
+        valores.OBJETO_CURTO = String(p.objetoCurto).trim();
+        valores.FINALIDADE = v.finalidade;
+        valores.PRAZO = caBr_(v.prazo);
+        var cheio = rpPreencherModelo_(lido.modelo.html, valores);
+        if (cheio.faltando.length || cheio.desconhecidos.length) {
+          relato.recusados++;
+          resultado("CORRIGIR o rascunho \"" + RP_ASSUNTO_MODELO + "\" e marcar de novo:" +
+            (cheio.faltando.length ? " faltam os campos {{" + cheio.faltando.join("}}, {{") + "}}." : "") +
+            (cheio.desconhecidos.length ? " campos sem coluna ou com a célula vazia: {{" + cheio.desconhecidos.join("}}, {{") + "}}." : ""), "", "");
+          return;
+        }
+        html = cheio.html;
+        corpo = rpTextoDoHtml_(html);
+        var desvios = caCamposDoEnvio_(assunto, corpo).desvios;
+        if (desvios.length) avisoModelo = " ATENÇÃO: o texto do modelo difere do padrão que a leitura automática espera (" + desvios.join(", ") + ").";
+      } else {
+        avisoModelo = " SEM FORMATAÇÃO: não há rascunho \"" + RP_ASSUNTO_MODELO + "\" no Gmail; saiu o texto simples.";
+      }
       var lotes = rpLotes_(d.emails, RP_LOTE), criados = 0;
       try {
         lotes.forEach(function (lote) {
           var opcoes = { bcc: lote.join(","), name: RP_NOME_REMETENTE };
           if (anexos.blobs.length) opcoes.attachments = anexos.blobs;
+          if (html) { opcoes.htmlBody = html; opcoes.inlineImages = lido.modelo.imagens; }
           GmailApp.createDraft(CAIXA_ESPERADA, assunto, corpo, opcoes); // RASCUNHO: fornecedores em cópia oculta; nada é enviado
           criados++;
         });
@@ -314,7 +457,7 @@ function rascunhoGerarPedidos() {
       }
       relato.criados += criados;
       resultado(rpSituacao_(d, criados, anexos.blobs.length, rpTotalNoProcesso_(jaConsultados, d.emails),
-        Utilities.formatDate(new Date(), CA_FUSO, "dd/MM/yyyy HH:mm")) +
+        Utilities.formatDate(new Date(), CA_FUSO, "dd/MM/yyyy HH:mm")) + avisoModelo +
         (forn ? "" : " ATENÇÃO: planilha de fornecedores não lida (" + relato.fornecedores + "); só os e-mails extras entraram."), d.emails.length, criados);
     });
     Logger.log("PEDIDOS " + JSON.stringify(relato));

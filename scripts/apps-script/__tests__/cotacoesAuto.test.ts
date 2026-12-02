@@ -25,7 +25,7 @@ interface Colunas { id: number; nome: number; cnpj: number; email: number; proce
 interface Mudanca { i: number; chave: string; processos: string; respondeu: string; enviou: string; status: string }
 
 const NOMES = ["caIdDaPlanilha_", "caIsoDia_", "caBr_", "caIsoValido_", "caSomarDiasUteis_", "caDiasEntre_", "caPrazoDoEnvio_", "caChaveProcesso_",
-  "caProcessosDoTexto_", "caCamposDoEnvio_", "caCodigoNegativa_", "caLigarPorCnpj_", "caLerFlow_", "caClasseFinal_", "caConsolidar_", "caRespondeu_",
+  "caProcessosDoTexto_", "caCamposDoEnvio_", "caCodigoNegativa_", "caLigarPorCnpj_", "caLerFlow_", "caClasseFinal_", "caConsolidar_", "caPorAno_", "caRespondeu_",
   "caScore_", "caValoresDoEspelho_", "caEmailsDaCelula_", "caAcrescentarProcesso_", "caColunas_", "caFaltamColunas_", "caAplicarEspelho_"];
 const ca = new Function(`${partePura("cotacoesAuto.gs")}\nreturn { ${NOMES.join(", ")} };`)() as {
   caIdDaPlanilha_: (v: unknown) => string | null;
@@ -133,7 +133,7 @@ describe("caCamposDoEnvio_", () => {
     expect(c.processo).toBe("736/2025");
     expect(c.responderAte).toBe("2026-12-16");
     expect(c.objeto).toBe("Toner");
-    expect(c.desvios).toEqual(["sem processo N/AAAA no assunto", "sem \"Responder até DD/MM/AAAA\" no assunto", "sem FINALIDADE no corpo"]);
+    expect(c.desvios).toEqual(["sem processo N/AAAA no assunto", "sem FINALIDADE no corpo"]);
   });
   it("dois processos no assunto: não usa nenhum (ligar ao errado não tem conserto)", () => {
     const c = ca.caCamposDoEnvio_("Solicitação de Orçamento - Proc. 92/2026 e Proc. 93/2026 - Responder até 08/12/2026", CORPO_PADRAO);
@@ -141,10 +141,10 @@ describe("caCamposDoEnvio_", () => {
     expect(c.desvios).toContain("mais de um processo no assunto");
     expect(c.desvios).toContain("processo não identificado");
   });
-  it("ponto de milhar é lido, mas fica marcado como desvio", () => {
+  it("ponto de milhar faz parte do padrão da Divisão: é lido sem desvio de número", () => {
     const c = ca.caCamposDoEnvio_("Solicitação de Orçamento - Proc. 12.148/2025 - Cadeiras - Responder até 08/12/2026", CORPO_PADRAO);
     expect(c.processo).toBe("12148/2025");
-    expect(c.desvios).toEqual(["ponto de milhar no número do processo"]);
+    expect(c.desvios).toEqual([]);
   });
   it("finalidade: compra direta e outra", () => {
     expect(ca.caCamposDoEnvio_("x", "FINALIDADE: Compra direta").finalidade).toBe("compra_direta");
@@ -230,6 +230,31 @@ function envio(id: string, data: string, processo: string, destinatarios: string
 function resposta(id: string, envioId: string, data: string, destinatario: string, classeRegra: string, codigo = ""): Resposta {
   return { id, envioId, data: d(data), tipo: "humana", destinatario, classeRegra, codigo };
 }
+
+describe("caPorAno_", () => {
+  it("separa pelo ano do envio, e a soma dos anos bate com o total", () => {
+    const envios = [
+      envio("e1", "2026-12-20T13:00:00Z", "1/2026", ["a@x.com", "b@y.com"]),
+      envio("e2", "2027-01-10T13:00:00Z", "2/2027", ["a@x.com"]),
+    ];
+    // Resposta que chega em 2027 a um pedido de 2026 conta em 2026.
+    const r = ca.caConsolidar_(envios, [resposta("r1", "e1", "2027-01-05T13:00:00Z", "a@x.com", "orcamento")], [], "2027-02-01", {});
+    const caPorAno = (ca as unknown as { caPorAno_: PorAno }).caPorAno_;
+    const p = caPorAno(envios, r.pares, (email) => email === "b@y.com");
+    expect(Array.from(p.anos)).toEqual(["2026", "2027"]);
+    const de2026 = p.por["2026"];
+    const de2027 = p.por["2027"];
+    expect([de2026.emails, de2026.pares, de2026.fora, de2026.desfechos.orcamento]).toEqual([1, 2, 1, 1]);
+    expect([de2027.emails, de2027.pares, de2027.fora, de2027.desfechos.orcamento]).toEqual([1, 1, 0, 0]);
+    expect(de2026.pares + de2027.pares).toBe(r.geral.pares);
+  });
+});
+
+type PorAno = (
+  envios: unknown,
+  pares: unknown,
+  fora: (email: string) => boolean,
+) => { anos: string[]; por: Record<string, { emails: number; pares: number; fora: number; desfechos: Contagem }> };
 
 describe("caConsolidar_", () => {
   // Envio de terça 01/12/2026 → prazo padrão 08/12/2026.

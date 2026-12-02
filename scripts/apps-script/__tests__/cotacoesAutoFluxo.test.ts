@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lerPorMes } from "../../../src/lib/domain/indicadores/fornecedoresLevantamento";
 import { carregarProjeto, criarGoogleFalso, FioFalso, type GoogleFalso, type PlanilhaFalsa } from "./googleFalso";
 
 /**
@@ -101,8 +102,27 @@ describe("cotacoesSincronizar — registro", () => {
     const envios = metricas().aba("Base_Envios").linhas();
     expect(envios.map((l) => l[0])).toEqual(["m1", "m9"]);
     expect(envios[0].slice(3, 10)).toEqual(["92/2026", "92/2026", "Material de limpeza", "pesquisa_de_precos", "2026-12-08", "6", ""]);
-    expect(envios[1][9]).toMatch(/sem "Responder até/); // fora do padrão: fica marcado
+    expect(envios[1][9]).toMatch(/sem "Entrega:/); // fora do padrão: fica marcado
     expect(metricas().aba("Base_Destinatarios").linhas().filter((l) => l[0] === "m1").map((l) => l[1])).not.toContain(CAIXA);
+  });
+
+  it("aba 'Por mês' sai no formato que o dashboard lê, e as partes fecham com os destinatários", () => {
+    projeto.cotacoesSincronizar();
+    const aba = metricas().aba("Por mês");
+    const texto = aba.celulas.map((l) => l.map((c) => String(c)));
+    const r = lerPorMes(texto);
+    expect(r.ok).toBe(true);
+    if (r.ok) {
+      expect(r.inconsistentes).toEqual([]);
+      expect(r.meses.reduce((s, m) => s + m.destinatarios, 0)).toBe(
+        metricas().aba("Consultas").linhas().length);
+    }
+  });
+
+  it("recibo de leitura ('Lidas: …') enviado pela própria caixa não é solicitação nem vira 'pedido' das respostas", () => {
+    google.fios.push(new FioFalso("fl", [{ id: "ml1", de: CAIXA, para: "vendas@alfa.com.br", assunto: "Lidas: RES: Solicitação de Orçamento - Proc. 92/2026 - Papel", data: "2026-12-03T13:00:00Z", corpo: "recibo" }]));
+    projeto.cotacoesSincronizar();
+    expect(metricas().aba("Base_Envios").linhas().map((l) => l[0])).not.toContain("ml1");
   });
 
   it("o processo '11/2026' fica como TEXTO em todas as abas (o Sheets o transformaria em data)", () => {
@@ -159,6 +179,12 @@ describe("cotacoesSincronizar — registro", () => {
     expect(resumo["dos quais no modelo novo, sem nenhum desvio"]).toBe(1);
     expect(resumo["Consultas (e-mail enviado × fornecedor)"]).toBe(7);
     expect(resumo["Conferência: soma dos desfechos = consultas"]).toBe("OK");
+    // Colunas por ano: total em B, % em C, depois quantidade e % de cada ano do ENVIO.
+    const celulas = metricas().aba("Resumo").celulas;
+    const cabecalho = celulas.find((l) => l[0] === "PRODUÇÃO")!;
+    expect([cabecalho[1], cabecalho[3]]).toEqual(["Total", "Ano 2026"]);
+    const consultas = celulas.find((l) => l[0] === "Consultas (e-mail enviado × fornecedor)")!;
+    expect(consultas[3]).toBe(consultas[1]);
     expect(resumo["dos quais fora da planilha de fornecedores"]).toBe(1);
   });
 
@@ -356,7 +382,7 @@ describe("rascunho do pedido", () => {
     expect(r.para).toBe(CAIXA);
     // Alfa está marcada com 0092/2026 mas já recebeu; novo@fora.com.br voltou como inexistente: os dois ficam de fora.
     expect(r.cco).toBe("extra@nova.com.br");
-    expect(r.assunto).toBe("Solicitação de Orçamento - Proc. 92/2026 - Material de limpeza - Responder até 20/12/2026");
+    expect(r.assunto).toBe("Solicitação de Orçamento Proc. 92/2026 - Material de limpeza / Entrega: 20/12/2026");
     expect(r.corpo).toMatch(/RESPONDER ATÉ: 20\/12\/2026/);
     const linha = metricas().aba("Pedidos").celulas[1];
     expect(linha[8]).toBe(false); // caixa desmarcada
@@ -387,7 +413,7 @@ describe("rascunho do pedido", () => {
   });
 
   it("pedido fora do padrão: nenhum rascunho, e a Situação diz o que corrigir", () => {
-    prepararPedido({ 0: "12.148/2025", 4: "31/02/2027" });
+    prepararPedido({ 0: "12148-2025", 4: "31/02/2027" });
     projeto.rascunhoGerarPedidos();
     expect(google.rascunhos).toHaveLength(0);
     expect(String(metricas().aba("Pedidos").celulas[1][9])).toMatch(/^CORRIGIR e marcar de novo: processo deve ser.*data DD\/MM\/AAAA/);
@@ -407,6 +433,13 @@ describe("rascunho do pedido", () => {
     expect(String(metricas().aba("Pedidos").celulas[1][9])).toMatch(/não consegui abrir o 1º anexo/);
   });
 
+  it("link de pasta junto de um arquivo: nenhum rascunho, em vez de sair sem um dos anexos", () => {
+    prepararPedido({ 5: "https://drive.google.com/drive/folders/1SdN8AB71c5sNdHISjufVNxaIvDHm17CH\nhttps://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/edit" });
+    projeto.rascunhoGerarPedidos();
+    expect(google.rascunhos).toHaveLength(0);
+    expect(String(metricas().aba("Pedidos").celulas[1][9])).toMatch(/link de PASTA/);
+  });
+
   it("gatilho de edição: só a coluna 'Gerar rascunho?' da aba Pedidos dispara", () => {
     prepararPedido();
     const aba = metricas().aba("Pedidos");
@@ -416,6 +449,56 @@ describe("rascunho do pedido", () => {
     expect(google.rascunhos).toHaveLength(0);
     projeto.rascunhoAoEditar({ range: aba.getRange(2, 9) });
     expect(google.rascunhos).toHaveLength(1);
+  });
+
+  const MODELO = '<div><img src="cid:abc" alt="logo.png"></div><div><b>PROCESSO Nº.: {{PROCESSO}}</b></div><div>FINALIDADE: {{FINALIDADE}}</div>' +
+    "<div>RESPONDER ATÉ: {{PRAZO}}</div><div>OBJETO: {{OBJETO}}</div>";
+
+  it("com rascunho-modelo, o pedido sai com a formatação e o logotipo dele", () => {
+    google.modelos.push({ assunto: "Modelo Pedido", html: MODELO, imagens: ["logo.png"] });
+    prepararPedido();
+    projeto.rascunhoGerarPedidos();
+    const r = google.rascunhos[0];
+    expect(r.html).toContain("<b>PROCESSO Nº.: 92/2026</b>");
+    expect(r.imagens).toEqual(["abc"]);
+    expect(r.corpo).toContain("RESPONDER ATÉ: 20/12/2026");
+    expect(r.cco).toBe("extra@nova.com.br");
+    expect(String(metricas().aba("Pedidos").celulas[1][9])).not.toMatch(/SEM FORMATAÇÃO/);
+  });
+
+  it("coluna nova depois de 'Rascunhos' vira campo do modelo; vazia, impede o rascunho", () => {
+    google.modelos.push({ assunto: "MODELO PEDIDO", html: MODELO + "<div>{{Local de entrega}}</div>", imagens: ["logo.png"] });
+    prepararPedido();
+    const aba = metricas().aba("Pedidos");
+    aba.celulas[0][12] = "Local de entrega";
+    aba.celulas[1][12] = "Almoxarifado";
+    projeto.rascunhoGerarPedidos();
+    expect(google.rascunhos[0].html).toContain("<div>Almoxarifado</div>");
+
+    aba.celulas[1][8] = true;
+    aba.celulas[1][12] = "";
+    projeto.rascunhoGerarPedidos();
+    expect(google.rascunhos).toHaveLength(1);
+    expect(String(aba.celulas[1][9])).toMatch(/\{\{LOCAL_DE_ENTREGA\}\}/);
+  });
+
+  it("modelo sem campo obrigatório ou duplicado impede o rascunho; sem modelo, avisa", () => {
+    google.modelos.push({ assunto: "MODELO PEDIDO", html: "<p>PROCESSO 11/2025 {{OBJETO}} {{PRAZO}}</p>", imagens: [] });
+    prepararPedido();
+    projeto.rascunhoGerarPedidos();
+    expect(google.rascunhos).toHaveLength(0);
+    expect(String(metricas().aba("Pedidos").celulas[1][9])).toMatch(/faltam os campos \{\{PROCESSO\}\}/);
+
+    montar();
+    google.modelos.push({ assunto: "MODELO PEDIDO", html: MODELO, imagens: ["logo.png"] }, { assunto: "MODELO PEDIDO", html: MODELO, imagens: [] });
+    prepararPedido();
+    projeto.rascunhoGerarPedidos();
+    expect(google.rascunhos).toHaveLength(0);
+
+    montar();
+    prepararPedido();
+    projeto.rascunhoGerarPedidos();
+    expect(String(metricas().aba("Pedidos").celulas[1][9])).toMatch(/SEM FORMATAÇÃO/);
   });
 
   it("CONTRATO de ponta a ponta: o rascunho gerado, depois de enviado, é registrado SEM desvio", () => {

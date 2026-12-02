@@ -30,7 +30,7 @@ function dados(over: Partial<CamadaDesempenho> = {}): CamadaDesempenho {
 describe("IndicadoresDesempenho", () => {
   it("sem base mostra travessão, nunca zero", () => {
     render(<IndicadoresDesempenho dados={dados()} />);
-    expect(screen.getAllByText("—")).toHaveLength(10);
+    expect(screen.getAllByText("—")).toHaveLength(5);
     expect(screen.queryByText("0%")).toBeNull();
   });
 
@@ -44,7 +44,7 @@ describe("IndicadoresDesempenho", () => {
       />,
     );
     expect(screen.getByText("30%")).toBeInTheDocument();
-    expect(screen.getByText(/3 de 10 consultas · pediram esclarecimento/)).toBeInTheDocument();
+    expect(screen.getByText(/3 de 10 consultas · quiseram entender melhor o pedido/)).toBeInTheDocument();
   });
 
   it("o cartão de orçamentos diz a unidade do 'a confirmar' (fornecedores, não mensagens)", () => {
@@ -55,22 +55,22 @@ describe("IndicadoresDesempenho", () => {
         })}
       />,
     );
-    expect(screen.getByText(/4 fornecedor\(es\) com resposta a confirmar/)).toBeInTheDocument();
+    expect(screen.getByText(/4 fornecedor\(es\) com resposta ainda a confirmar/)).toBeInTheDocument();
   });
 
   it("mostra valor, cobertura com excluídos e a comparação com o período anterior", () => {
     render(
       <IndicadoresDesempenho
         dados={dados({
-          tempoPrimeiraReferencia: par(
-            { valor: 4, base: 18, excluidos: 7 },
+          tempoResposta: par(
+            { valor: 4, base: 18, excluidos: 0 },
             { valor: 6, base: 10, excluidos: 0 },
           ),
         })}
       />,
     );
     expect(screen.getByText("4 dias")).toBeInTheDocument();
-    expect(screen.getByText(/sobre 18 processos · 7 sem data confiável/)).toBeInTheDocument();
+    expect(screen.getByText(/sobre 18 respostas/)).toBeInTheDocument();
     expect(screen.getByText(/▼ 2d vs\. anterior/)).toBeInTheDocument();
   });
 });

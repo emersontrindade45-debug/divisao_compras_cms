@@ -1,0 +1,2555 @@
+Script Classificação Emails
+
+arquivo
+
+Código:
+/**
+ * M30.d — Leitura das respostas de cotação na caixa compras@ (SPIKE).
+ *
+ * Duas leituras: os ENVIOS ("Solicitação de Orçamento Proc. N … / Entrega:
+ * dd/mm/aaaa", na pasta Enviados) viram cotações no sistema; as RESPOSTAS
+ * recebidas são ligadas a essas cotações e classificadas.
+ *
+ * REGRA DE SIGILO (inegociável — CLAUDE.md / docs/PLAN.md M30.d):
+ *   - Este script roda DENTRO do Google, na própria conta. O conteúdo dos
+ *     e-mails (assunto, corpo, anexos) NUNCA é devolvido nem enviado para fora.
+ *   - A saída é só: id da mensagem, data, remetente, número do processo
+ *     extraído do assunto e marcadores booleanos.
+ *   - Anexos nunca são lidos: só se verifica tipo/extensão.
+ *
+ * Instalação (uma vez, sem TI):
+ *   1. Entrar em script.google.com logado como compras@camarasantos.sp.gov.br
+ *   2. Novo projeto → colar este arquivo → Salvar.
+ *   3. Configurações do projeto → Propriedades do script → SEGREDO = <valor longo aleatório>.
+ *   4. Rodar `testeLeitura` uma vez no editor e autorizar (escopo de leitura do Gmail).
+ *      O log mostra só CONTAGENS — confira que nenhum assunto/corpo aparece.
+ */
+
+/**
+ * Caixa que este script DEVE ler. Se ele rodar em outra conta (o navegador costuma ter várias
+ * contas Google abertas), recusa em vez de ler a caixa errada e gravar dados de outra unidade.
+ */
+var CAIXA_ESPERADA = "compras@camarasantos.sp.gov.br";
+
+function contaEfetiva_() {
+  return Session.getEffectiveUser().getEmail().toLowerCase();
+}
+
+function contaCerta_() {
+  return contaEfetiva_() === CAIXA_ESPERADA;
+}
+
+/** Frases de recusa — conferidas no Google; só o booleano sai. */
+var FRASES_RECUSA = [
+  "nao temos interesse", "não temos interesse", "nao atendemos", "não atendemos",
+  "declinamos", "nao trabalhamos", "não trabalhamos", "nao fornecemos", "não fornecemos",
+  "nao participaremos", "não participaremos", "sem interesse",
+];
+
+/**
+ * Anexo que conta como orçamento: SÓ PDF (decisão do usuário, 2026-11-18). A Divisão envia dois
+ * arquivos — o TR em PDF e o modelo em Word para o fornecedor preencher — e o fornecedor devolve o
+ * orçamento em PDF. Word/Excel/imagem anexados NÃO bastam: vão para a fila.
+ */
+var EXTENSOES_ORCAMENTO = /\.pdf$/i;
+
+/** Extrai "382" de "RE: Solicitação de Orçamento Proc. 382 - …" (Proc / Proc. / Processo). */
+function numeroProcessoDoAssunto_(assunto) {
+  var m = /\bproc(?:esso)?\.?\s*(?:n[ºo°.]?\s*)?(\d{1,6})/i.exec(assunto || "");
+  return m ? String(Number(m[1])) : null; // Number() tira zeros à esquerda
+}
+
+/**
+ * Número do processo no TEXTO do e-mail ("Processo Administrativo nº 382/2026", "Proc. 382"). O
+ * assunto não é padronizado na Divisão, mas o corpo sempre cita o processo. Só o número sai.
+ *
+ * Aceita "382", "382/2026" e "2026/382" (ano na frente). O texto de uma resposta cita o envio
+ * original, então o mesmo número se repete — isso é normal. Se o texto citar NÚMEROS DIFERENTES,
+ * devolve null: ligar ao processo errado não é recuperável, ficar sem ligação é (CLAUDE.md §9.93).
+ */
+function numeroProcessoDoCorpo_(corpo) {
+  // "PROCESSO Nº.: 12141/2025" (modelo da Divisão): "Nº" + ponto + dois-pontos, nesta ordem.
+  var re = /\bproc(?:esso)?\.?\s*(?:administrativo\s*)?(?:n\.?[ºo°]?\.?\s*)?:?\s*(\d{1,6})(?:\s*\/\s*(\d{1,6}))?/gi;
+  var achados = {};
+  var m;
+  while ((m = re.exec(corpo || "")) !== null) {
+    var numero = m[2] && /^(19|20)\d\d$/.test(m[1]) ? m[2] : m[1];
+    achados[String(Number(numero))] = 1;
+  }
+  var chaves = Object.keys(achados);
+  return chaves.length === 1 ? chaves[0] : null;
+}
+
+/** Confere os dois dígitos verificadores (módulo 11) de 14 dígitos. Rejeita sequência repetida. */
+function cnpjValido_(d) {
+  if (!/^\d{14}$/.test(d) || /^(\d)\1{13}$/.test(d)) return false;
+  function digito(base) {
+    var soma = 0, peso = base.length - 7;
+    for (var i = 0; i < base.length; i++) {
+      soma += Number(base.charAt(i)) * peso;
+      peso = peso === 2 ? 9 : peso - 1;
+    }
+    var r = soma % 11;
+    return r < 2 ? 0 : 11 - r;
+  }
+  var d1 = digito(d.slice(0, 12));
+  return d1 === Number(d.charAt(12)) && digito(d.slice(0, 12) + d1) === Number(d.charAt(13));
+}
+
+/**
+ * CNPJs ESCRITOS no texto (assinatura, papel timbrado), só os de dígitos verificadores válidos e
+ * fora de `excluir` (o CNPJ da própria Câmara, que aparece em toda mensagem dela). Devolve até 5,
+ * sem repetição, só dígitos. O formato com pontuação vale em qualquer lugar; 14 dígitos corridos só
+ * valem logo depois de "CNPJ" — senão protocolo e telefone passariam por empresa. NÃO inventa:
+ * sem CNPJ escrito, devolve []. Quem decide o que fazer com mais de um é o sistema.
+ */
+function cnpjsDoTexto_(texto, excluir) {
+  var t = String(texto || "");
+  var fora = {};
+  (excluir || []).forEach(function (c) { fora[c] = 1; });
+  var achados = [];
+  function aceitar(bruto) {
+    var d = bruto.replace(/\D/g, "");
+    if (cnpjValido_(d) && !fora[d] && achados.indexOf(d) === -1) achados.push(d);
+  }
+  var pontuado = /(^|[^\d])(\d{2}\.\d{3}\.\d{3}\s?\/\s?\d{4}\s?-\s?\d{2})(?!\d)/g;
+  var m;
+  while ((m = pontuado.exec(t)) !== null) aceitar(m[2]);
+  var corrido = /cnpj[^\d]{0,12}(\d{14})(?!\d)/gi;
+  while ((m = corrido.exec(t)) !== null) aceitar(m[1]);
+  return achados.slice(0, 5);
+}
+
+/** "Entrega: 16/10/2026" no assunto → "2026-10-16" (ou null). */
+function prazoDoAssunto_(assunto) {
+  var m = /entrega\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(assunto || "");
+  if (!m) return null;
+  var dia = ("0" + m[1]).slice(-2), mes = ("0" + m[2]).slice(-2);
+  return m[3] + "-" + mes + "-" + dia;
+}
+
+/**
+ * Prazo no TEXTO do e-mail enviado pela própria Divisão (21 de 23 envios não
+ * têm "Entrega:" no assunto — medido em 2026-11-16). Primeira data que vem
+ * logo depois de "prazo", "até", "entrega" ou "validade". Só a data sai.
+ */
+function prazoDoCorpo_(corpo) {
+  var m = /(prazo|at[eé]|entrega|validade)[^\d]{0,60}(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(corpo || "");
+  if (!m) return null;
+  return m[4] + "-" + ("0" + m[3]).slice(-2) + "-" + ("0" + m[2]).slice(-2);
+}
+
+/** Lista de endereços ("Nome <a@b>, c@d") → só os e-mails, minúsculos. */
+function enderecos_(campo) {
+  return (campo || "")
+    .split(",")
+    .map(function (x) { return ((/<([^>]+)>/.exec(x) || [null, x])[1] || "").trim().toLowerCase(); })
+    .filter(function (x) { return x.indexOf("@") !== -1; });
+}
+
+/**
+ * Solicitações de orçamento ENVIADAS pela caixa nos últimos `dias` dias. Cada
+ * envio pode ter vários fornecedores (Para, Cc e Cco); cada um vira uma cotação.
+ */
+// getEffectiveUser, NÃO getActiveUser: chamado como app da web por anônimo, o
+// usuário ativo é vazio e todo envio seria descartado (medido em 2026-11-16).
+/** Teto de fios por leitura — o sistema rejeita payload acima de 1000 envios. */
+var MAX_FIOS = 800;
+
+/** Consulta do Gmail para a janela [desdeDias + dias, desdeDias] dias atrás. */
+function consultaEnvios_(dias, desdeDias) {
+  var q = 'in:sent subject:("Solicitação de Orçamento") newer_than:' + (dias + desdeDias) + "d";
+  return desdeDias > 0 ? q + " older_than:" + desdeDias + "d" : q;
+}
+
+/** Busca paginada (o Gmail devolve até 500 por chamada). `truncado` = havia mais que MAX_FIOS. */
+function buscarFios_(dias, desdeDias) {
+  var fios = [];
+  var inicio = 0;
+  while (fios.length < MAX_FIOS) {
+    var lote = GmailApp.search(consultaEnvios_(dias, desdeDias), inicio, Math.min(100, MAX_FIOS - fios.length));
+    fios = fios.concat(lote);
+    if (lote.length < 100) return { fios: fios, truncado: false };
+    inicio += lote.length;
+  }
+  var resto = GmailApp.search(consultaEnvios_(dias, desdeDias), inicio, 1);
+  return { fios: fios, truncado: resto.length > 0 };
+}
+
+function buscarEnvios_(dias, desdeDias, fiosJaBuscados) {
+  var threads = fiosJaBuscados || buscarFios_(dias, desdeDias || 0).fios;
+  var eu = CAIXA_ESPERADA;
+  var saida = [];
+  threads.forEach(function (t) {
+    t.getMessages().forEach(function (m) {
+      if (enderecos_(m.getFrom())[0] !== eu) return; // só o que a própria caixa enviou
+      var assunto = m.getSubject();
+      if (/^\s*(re|res|enc|fwd?)\s*:/i.test(assunto)) return; // resposta/encaminhamento não é solicitação
+      var prazoAssunto = prazoDoAssunto_(assunto);
+      var corpoEnvio = m.getPlainBody();
+      saida.push({
+        id: m.getId(),
+        fio: t.getId(),
+        data: m.getDate().toISOString(),
+        destinatarios: enderecos_([m.getTo(), m.getCc(), m.getBcc()].join(",")),
+        // Assunto primeiro (mais específico); o corpo cobre os envios sem número no assunto.
+        processo: numeroProcessoDoAssunto_(assunto) || numeroProcessoDoCorpo_(corpoEnvio),
+        prazo: prazoAssunto || prazoDoCorpo_(corpoEnvio),
+        prazoOrigem: prazoAssunto ? "assunto" : null,
+      });
+      var ultimo = saida[saida.length - 1];
+      if (!ultimo.prazoOrigem && ultimo.prazo) ultimo.prazoOrigem = "corpo";
+    });
+  });
+  return saida;
+}
+
+var ASSUNTO_AUTOMATICO = /^\s*(resposta autom[aá]tica|automatic reply|auto[- ]?reply|ausente|out of office|fora do escrit[oó]rio|recebemos sua mensagem)/i;
+var REMETENTE_DEVOLUCAO = /^(mailer-daemon|postmaster|mail-daemon|no-?reply-?bounce)@/i;
+
+/** Resposta automática, pelos cabeçalhos técnicos (RFC 3834) e pelo assunto. */
+function ehAutomatica_(msg) {
+  var auto = (msg.getHeader("Auto-Submitted") || "").toLowerCase();
+  var prec = (msg.getHeader("Precedence") || "").toLowerCase();
+  return (auto !== "" && auto !== "no") ||
+    msg.getHeader("X-Autoreply") !== "" || msg.getHeader("X-Autorespond") !== "" ||
+    prec === "auto_reply" || ASSUNTO_AUTOMATICO.test(msg.getSubject() || "");
+}
+
+function metadadosDaMensagem_(msg, envio, anteriores) {
+  var assunto = msg.getSubject();
+  // O corpo é lido UMA vez: cada getPlainBody() é uma chamada ao serviço do Gmail.
+  var bruto = msg.getPlainBody();
+  var semCit = semCitacao_(bruto);
+  var ehRecusa = provavelRecusa_(semCit);
+  var sugestoes = sugestoesDoTexto_(semCit, ehRecusa);
+  var corpo = normalizar_(bruto);
+  var anexos = msg.getAttachments({ includeInlineImages: false });
+  var remetente = (/<([^>]+)>/.exec(msg.getFrom()) || [null, msg.getFrom()])[1].trim().toLowerCase();
+  var ehDevolucao = REMETENTE_DEVOLUCAO.test(remetente);
+  var anexosPdf = anexos.filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()); }).length;
+  var temAnexo = anexosPdf > 0;
+  var frase = FRASES_RECUSA.some(function (f) { return corpo.indexOf(f) !== -1; });
+  // Texto para a IA classificar (liberado pelo usuário em 2026-11-18). Vai de TODA resposta humana —
+  // até a que as regras já decidem, para o sistema poder comparar a IA com as regras. Devolução e
+  // resposta automática ficam de fora (têm desfecho técnico). Sai ANONIMIZADO (anonimizarParaIa_:
+  // sem e-mail, telefone, CNPJ/CPF, links e valores em R$) e o sistema não o grava.
+  var automatica = ehAutomatica_(msg);
+  var humana = !(ehDevolucao || automatica);
+  var trecho = humana ? anonimizarParaIa_(bruto, LIMITE_TRECHO_IA) : "";
+  var contexto = humana ? contextoDoFio_(anteriores) : [];
+  var meta = {
+    id: msg.getId(),
+    fio: msg.getThread().getId(),
+    envioId: envio ? envio.id : null,
+    data: msg.getDate().toISOString(),
+    remetente: remetente,
+    // O número do processo vem do ENVIO do mesmo fio; o assunto da resposta é só reserva.
+    processo: (envio && envio.processo) || numeroProcessoDoAssunto_(assunto) || numeroProcessoDoCorpo_(corpo),
+    remetenteEraDestinatario: envio ? envio.destinatarios.indexOf(remetente) !== -1 : false,
+    devolucao: ehDevolucao,
+    // Endereço que voltou: cabeçalho técnico do servidor, sem ler o texto da devolução.
+    enderecosDevolvidos: ehDevolucao
+      ? enderecos_(msg.getHeader("X-Failed-Recipients"))
+      : [],
+    automatica: automatica,
+    temAnexoOrcamento: temAnexo,
+    anexosPdf: anexosPdf,
+    anexosOutros: anexos.length - anexosPdf,
+    contemRecusa: frase,
+    contemValor: /r\$\s*\d/.test(corpo),
+    // Recusa em frase mais ampla que a lista fixa, sem a parte citada. Só SUGERE (vai à fila).
+    provavelRecusa: ehRecusa,
+    // Possível orçamento / possível dúvida (também só sugerem). O sistema precisa aceitar estes
+    // campos ANTES da versão do script que os envia: o payload é estrito.
+    provavelOrcamento: sugestoes.provavelOrcamento,
+    provavelDuvida: sugestoes.provavelDuvida,
+  };
+  if (trecho) meta.trecho = trecho;
+  if (contexto.length > 0) meta.contexto = contexto;
+  return meta;
+}
+
+/**
+ * Respostas recebidas nos MESMOS FIOS das solicitações enviadas. Ligar pelo
+ * fio, e não pelo assunto: só 245 de 647 respostas traziam o número do
+ * processo no assunto (medido em 2026-11-16).
+ */
+function buscarRespostas_(envios) {
+  var eu = CAIXA_ESPERADA;
+  var envioPorFio = {};
+  envios.forEach(function (e) { if (!envioPorFio[e.fio]) envioPorFio[e.fio] = e; });
+  var saida = [];
+  Object.keys(envioPorFio).forEach(function (fio) {
+    var envio = envioPorFio[fio];
+    var msgs = GmailApp.getThreadById(fio).getMessages();
+    msgs.forEach(function (m, i) {
+      if (enderecos_(m.getFrom())[0] === eu) return;
+      if (m.getDate() < new Date(envio.data)) return;
+      saida.push(metadadosDaMensagem_(m, envio, msgs.slice(0, i)));
+    });
+  });
+  return saida;
+}
+
+/** Passo 1 do spike: rode no editor. Loga SÓ contagens. */
+function testeLeitura() {
+  Logger.log("CONTA: " + contaEfetiva_() + (contaCerta_() ? " (correta)" : " — ERRADA, esperado " + CAIXA_ESPERADA));
+  if (!contaCerta_()) return;
+  var envios = buscarEnvios_(30);
+  var conta = function (lista, f) { return lista.filter(f).length; };
+  var distintos = {};
+  envios.forEach(function (e) { e.destinatarios.forEach(function (d) { distintos[d] = 1; }); });
+  Logger.log("ENVIOS: " + envios.length +
+    " | com processo: " + conta(envios, function (x) { return x.processo; }) +
+    " | prazo no assunto: " + conta(envios, function (x) { return x.prazoOrigem === "assunto"; }) +
+    " | prazo no texto: " + conta(envios, function (x) { return x.prazoOrigem === "corpo"; }) +
+    " | sem prazo: " + conta(envios, function (x) { return !x.prazo; }));
+  Logger.log("DESTINATÁRIOS: " + envios.reduce(function (a, x) { return a + x.destinatarios.length; }, 0) +
+    " | distintos: " + Object.keys(distintos).length +
+    " | média por envio: " + Math.round(envios.reduce(function (a, x) { return a + x.destinatarios.length; }, 0) / Math.max(envios.length, 1)));
+
+  var r = buscarRespostas_(envios);
+  var humanas = r.filter(function (x) { return !x.automatica && !x.devolucao; });
+  Logger.log("RESPOSTAS no fio: " + r.length +
+    " | devoluções: " + conta(r, function (x) { return x.devolucao; }) +
+    " | automáticas: " + conta(r, function (x) { return x.automatica && !x.devolucao; }) +
+    " | humanas: " + humanas.length);
+  var devolvidos = {};
+  r.forEach(function (x) { x.enderecosDevolvidos.forEach(function (d) { devolvidos[d] = 1; }); });
+  Logger.log("DEVOLUÇÕES: com endereço identificado: " +
+    conta(r, function (x) { return x.enderecosDevolvidos.length > 0; }) +
+    " | endereços inválidos distintos: " + Object.keys(devolvidos).length);
+  Logger.log("HUMANAS: com anexo: " + conta(humanas, function (x) { return x.temAnexoOrcamento; }) +
+    " | com recusa: " + conta(humanas, function (x) { return x.contemRecusa; }) +
+    " | com R$ no texto: " + conta(humanas, function (x) { return x.contemValor; }) +
+    " | remetente era destinatário: " + conta(humanas, function (x) { return x.remetenteEraDestinatario; }) +
+    " | sem nenhum sinal: " + conta(humanas, function (x) { return !x.temAnexoOrcamento && !x.contemRecusa && !x.contemValor; }));
+}
+
+/**
+ * Texto em minúsculas, com acentos recompostos (NFC) e espaços "estranhos" trocados por espaço
+ * comum. E-mail de celular/Outlook costuma trazer o "ã" decomposto (a + til) ou espaço sem quebra;
+ * sem isto "não temos interesse" não casa com a lista de frases (visto na fila de 2026-11-18).
+ */
+function normalizar_(texto) {
+  return String(texto || "")
+    .normalize("NFC")
+    .replace(/[\u200b-\u200d\u2060\ufeff\u00ad]/g, "") // invisíveis (zero-width, BOM, hífen suave): somem
+    .replace(/\s+/g, " ") // qualquer espaço Unicode (nbsp, fino, ideográfico…) vira espaço comum
+    .toLowerCase();
+}
+
+/**
+ * Parte do texto onde a resposta do fornecedor de fato está: sem a assinatura/rodapé (despedida,
+ * bloco de contato) e limitada a 800 caracteres. Rodapé de confidencialidade e assinatura trazem
+ * "poderia", "possibilidade de"… que desligavam a recusa mesmo com "não conseguiremos atender" no
+ * começo (reproduzido em 2026-11-18).
+ */
+function semAssinatura_(texto) {
+  var t = String(texto || "");
+  var corte = t.search(/\n\s*(att\.?|atenciosamente|cordialmente|abra[cç]os?|grato|grata|--)\s*[,.;]?\s*(\n|$)|\s(fone\/fax|fone:|tel\.?:|cel\.?:|whatsapp|site:|e-mail:)|(essa|esta) mensagem [eé] (destinada|confidencial)|aviso de confidencialidade/i);
+  if (corte !== -1) t = t.slice(0, corte);
+  return t.slice(0, 800);
+}
+
+/**
+ * Texto da resposta SEM a parte citada (o e-mail original que vem embaixo). Sem isso, o "?" ou o
+ * "orçamento" do nosso próprio pedido contariam como sinal do fornecedor.
+ */
+function semCitacao_(corpo) {
+  var t = String(corpo || "");
+  // O cabeçalho "Em qui., 5 de mar. de 2026 10:00 Fulano <x@y> escreveu:" passa de 100 caracteres e
+  // pode quebrar de linha: por isso o intervalo é largo e atravessa quebras. Medido em 2026-11-18.
+  var corte = t.search(
+    /(\bem|\bon)\s+(seg|ter|qua|qui|sex|s[aá]b|dom|mon|tue|wed|thu|fri|sat|sun|\d{1,2}\s+de|\d{1,2}\/\d{1,2}|jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez|feb|apr|may|aug|sep|oct|dec)[\s\S]{3,240}?(escreveu|wrote)\s*:|-{2,}\s*(mensagem|original|forwarded)|\n\s*(de|from):\s|\n\s*>|c[aâ]mara municipal de santos\s+cnpj/i,
+  );
+  return corte === -1 ? t : t.slice(0, corte);
+}
+
+/**
+ * Recusa provável, por frases mais amplas que a lista fixa (FRASES_RECUSA), com EXCEÇÃO para quem
+ * demonstra interesse ou pede prazo: "temos interesse… não será possível concluir hoje" não é
+ * recusa. Ampliada em 2026-11-18 com as famílias de frase vistas na amostra de dúvida ("não
+ * realizamos/imprimimos/disponibilizamos…", "não participar", "não faz parte do portfólio", "região fora
+ * da atuação") e, numa 2ª rodada, "declinar", "não dispomos", "optou por não", "não é possível
+ * participar/apresentar", "localização distante da rede" e "não faz parte do catálogo". Validada em 2026-11-18 numa amostra rotulada de 30 respostas: 24 de 24 recusas casadas,
+ * 0 falsos positivos. Amostra pequena: por isso só SUGERE, nunca aplica sozinha.
+ */
+function provavelRecusa_(texto) {
+  var t = normalizar_(semAssinatura_(texto));
+  // "temos interesse" só protege quando NÃO vem depois de "não" ("não temos interesse" é recusa).
+  var guarda = /((?<!n[aã]o )temos interesse|estamos providenciando|extens[aã]o (do )?prazo|possibilidade de|gostaria de (saber|validar)|poderia)/;
+  var recusa = new RegExp("(" + [
+    // "não" + verbo de atender/fornecer/participar (singular, plural e futuro)
+    "n[aã]o (conseguimos|conseguiremos|consigo|vamos conseguir|vou conseguir) (atend\\w*|participar|cotar|enviar|fornecer|ofertar|apresentar|fazer|contribuir|ajudar|prosseguir|seguir|assumir|orçar|responder|a demanda)",
+    "n[aã]o (podemos|poderemos|produzimos|fornece|fornecemos|atendo|atendemos|atende|atendem|trabalhamos|trabalha|comercializamos|comercializa|revende|revendemos|participamos|dispomos|realizamos|prestamos|imprimimos|disponibilizamos|ofertamos|vendemos|possu[ií]mos|executamos|atuamos|atuo|fazemos|fa[cç]o|operamos|cotamos|cotado)",
+    "n[aã]o (iremos|vamos|vou|poderemos|teremos|desejamos|pretendemos|queremos) (participar|prosseguir|apresentar|cotar|atender|enviar|seguir|orçar)",
+    "n[aã]o (seguiremos|prosseguiremos|apresentaremos|participaremos|cotaremos)",
+    "n[aã]o (temos|tem|tenho|teremos|terei) (como|condi[cç](ão|ões)|esses|esse|este|estes|interesse|o interesse|atendimento|disponibilidade|viabilidade|itens)",
+    "n[aã]o h[aá] (interesse|tempo h[aá]bil)",
+    "n[aã]o (estamos|estou) (mais |participando|assumindo|fornecendo|fazendo|trabalhando|atuando|atendendo|operando|disponibilizando|conseguindo (repassar|cotar|atender|participar|fornecer))",
+    "n[aã]o participar",
+    "n[aã]o (reunimos|contempla|contemplamos|possui|possuo) (condi|a solu|habilita|habita|esse|este)",
+    "nossa atua[cç][aã]o n[aã]o contempla",
+    "n[aã]o [eé] (compat[ií]vel|o (meu|nosso) ramo)",
+    "n[aã]o s[aã]o compat[ií]veis",
+    "n[aã]o se (aplica|encaixa)",
+    "n[aã]o (est[aá]|est[aã]o) (na|no|em)[^.]{0,20}(linha|escopo|portf[oó]lio|portif[oó]lio|cat[aá]logo|ramo)",
+    "n[aã]o faz(em)? parte[^.]{0,40}(escopo|portf[oó]lio|portif[oó]lio|cat[aá]logo|linha)",
+    "n[aã]o (ser[aá]|[eé]) poss[ií]vel (encaminhar|enviar|o envio|atend|participar|realizar|apresentar)",
+    "fora d[oe] (nosso )?(ramo|segmento|escopo|perfil)",
+    "(sua|essa|esta) regi[aã]o[^.]{0,50}n[aã]o",
+    "(localiza[cç][aã]o|endere[cç]o|local)[^.]{0,40}(distante|fora d[aeo] (nossa |nosso )?(rede|[aá]rea|regi[aã]o|cobertura))",
+    "declin(ar|amos|ando|ou|aremos)",
+    "optou por n[aã]o|optamos por n[aã]o|optei por n[aã]o",
+    "deixa(mos|m)? de (cotar|atender|participar)",
+    "desist[eê]ncia|desistimos|sem condi[cç](ão|ões) de",
+    "(nossa|ol[aá],?) negativa|negativa em participa",
+    "fica invi[aá]vel|invi[aá]vel o atendimento|impossibilitad",
+    "se restringe",
+    "atua(mos)? (apenas|somente|exclusivamente)",
+    "s[oó] (estamos )?trabalh",
+    "(trabalh|comercializ|vend|atend)\\w*[^.]{0,25}(somente|apenas|exclusivamente)",
+    "(numa|em uma|para uma) (pr[oó]xima|outra) oportunidade",
+  ].join("|") + ")");
+  return recusa.test(t) && !guarda.test(t);
+}
+
+/**
+ * Texto em que o fornecedor ENTREGA o orçamento: "segue o orçamento/proposta/cotação (em anexo)".
+ * Só SUGERE (vai à fila). Definição do usuário (2026-11-18): orçamento é o que o corpo diz que está
+ * enviando, ou o anexo em PDF; tudo o mais é dúvida, questionamento ou conversa. Por isso "valores
+ * mantidos", "os valores estão corretos" e "a proposta permanece válida" NÃO entram aqui: são
+ * respostas a uma pergunta nossa, sobre uma proposta já enviada. Não casa "segue em anexo foto…"
+ * (sem orçamento/proposta por perto) nem cobrança de retorno ("já analisou a proposta?").
+ */
+function provavelOrcamento_(texto) {
+  var t = normalizar_(semAssinatura_(texto));
+  return /(segue|seguem|em anexo)[^.]{0,40}(or[cç]amento|proposta|cota[cç][aã]o)|(or[cç]amento|proposta|cota[cç][aã]o)[^.]{0,40}(em anexo|anexa|anexo)/.test(t);
+}
+
+/**
+ * Pergunta que NÃO é dúvida sobre o objeto: cobrança de retorno ("alguma posição?", "previsão da
+ * resposta?"), pesquisa de satisfação e canal automático ("este canal é exclusivo para suporte").
+ * Sem isto, o "?" dessas respostas as faria passar por dúvida.
+ */
+function perguntaSemDuvida_(t) {
+  return /(alguma (posi[cç][aã]o|novidade|atualiza[cç][aã]o)|previs[aã]o d[ae] (resposta|publica[cç][aã]o)|(informar|saber)[^.?]{0,30}andamento|verificar (se h[aá] )?(algum )?retorno|ter um retorno|passando para saber|se temos (alguma )?novidade|compartilhe conosco sua experi|satisfeito com o atendimento|canal [eé] exclusivo para)/.test(t);
+}
+
+/**
+ * Sugestões para a fila, só booleanos: POSSÍVEL ORÇAMENTO e POSSÍVEL DÚVIDA (o fornecedor pergunta
+ * algo). Precedência orçamento > recusa > dúvida: com recusa provável, nenhuma das duas sai.
+ * Medida em 2026-11-18 numa fila de 324 respostas lidas à mão: o "?" sozinho acerta ~78% das
+ * dúvidas depois de tirar recusa e cobrança — por isso só SUGERE, nunca aplica.
+ */
+function sugestoesDoTexto_(texto, ehRecusa) {
+  var t = normalizar_(semAssinatura_(texto));
+  var marc = marcadoresDoTexto_(t);
+  var orcamento = !ehRecusa && provavelOrcamento_(texto);
+  // Pergunta curta também é dúvida ("Compra direta?"): por isso o piso é de 8 caracteres úteis, não
+  // os 20 do marcador `vazio`.
+  var util = t.replace(/[\s_\-=*.]+/g, " ").trim();
+  var duvida = !ehRecusa && !orcamento && marc.pergunta && util.length >= 8 && !perguntaSemDuvida_(t);
+  return { provavelOrcamento: orcamento, provavelDuvida: duvida };
+}
+
+/**
+ * Marcadores candidatos para as respostas que hoje não têm sinal nenhum. Só booleanos: o texto
+ * nunca sai. Servem para MEDIR (testeSemSinal) antes de virar regra de classificação.
+ * (`numeroDecimal` foi retirado: acendia por telefone, CEP e CNPJ — 0 de 15 eram valor.)
+ */
+function marcadoresDoTexto_(texto) {
+  var t = normalizar_(texto);
+  return {
+    vazio: t.replace(/[\s_\-=*.]+/g, " ").trim().length < 20, // só "______" ou "---" não é resposta
+    pergunta: t.indexOf("?") !== -1,
+    pedeInformacao: /(termo de refer|\btr\b|especifica|detalh|mais informa|poderia (enviar|informar)|gostaria de saber|qual (a|o) |quantidade|prazo de entrega|local de entrega)/.test(t),
+    provavelRecusa: provavelRecusa_(t),
+    mencionaProposta: /(segue|em anexo|anexo|proposta|or[cç]amento|cota[cç][aã]o)/.test(t),
+    recebido: /(recebemos|recebido|obrigad|agradec|aguard|encaminh|repass|setor|respons[aá]vel|retornar|retorno)/.test(t),
+  };
+}
+
+/** Resposta de quem é da própria Câmara (a Divisão responde dentro do fio): não é fornecedor. */
+function ehInterna_(msg) {
+  var de = (/<([^>]+)>/.exec(msg.getFrom()) || [null, msg.getFrom()])[1].trim().toLowerCase();
+  return /@camarasantos\.sp\.gov\.br$/.test(de);
+}
+
+/**
+ * SPIKE de classificação: entre as respostas humanas SEM nenhum sinal (a maior parte da fila "a
+ * confirmar"), conta quantas trazem cada marcador candidato. Roda em 3 janelas de 90 dias e loga
+ * SÓ CONTAGENS — nenhum texto, assunto ou endereço. Rode no editor e cole o log.
+ */
+function testeSemSinal() {
+  Logger.log("CONTA: " + contaEfetiva_() + (contaCerta_() ? " (correta)" : " — ERRADA, esperado " + CAIXA_ESPERADA));
+  if (!contaCerta_()) return;
+  var c = { humanas: 0, semSinal: 0, anexoQualquer: 0, anexoImagem: 0, anexoOutro: 0 };
+  var m = { vazio: 0, pergunta: 0, pedeInformacao: 0, provavelRecusa: 0, mencionaProposta: 0, recebido: 0, nenhum: 0 };
+  [[0, 90], [90, 90], [180, 90]].forEach(function (j) {
+    var envios = buscarEnvios_(j[1], j[0]);
+    var porFio = {};
+    envios.forEach(function (e) { if (!porFio[e.fio]) porFio[e.fio] = e; });
+    Object.keys(porFio).forEach(function (fio) {
+      var envio = porFio[fio];
+      GmailApp.getThreadById(fio).getMessages().forEach(function (msg) {
+        if (enderecos_(msg.getFrom())[0] === CAIXA_ESPERADA) return;
+        if (msg.getDate() < new Date(envio.data)) return;
+        var meta = metadadosDaMensagem_(msg, envio);
+        if (meta.automatica || meta.devolucao || ehInterna_(msg)) return;
+        c.humanas++;
+        if (meta.temAnexoOrcamento || meta.contemRecusa || meta.contemValor) return;
+        c.semSinal++;
+        var anexos = msg.getAttachments({ includeInlineImages: false });
+        if (anexos.length > 0) c.anexoQualquer++;
+        if (anexos.some(function (a) { return /\.(jpe?g|png|gif|heic|webp)$/i.test(a.getName()); })) c.anexoImagem++;
+        if (anexos.some(function (a) { return !/\.(jpe?g|png|gif|heic|webp)$/i.test(a.getName()) && !EXTENSOES_ORCAMENTO.test(a.getName()); })) c.anexoOutro++;
+        var marc = marcadoresDoTexto_(semCitacao_(msg.getPlainBody()));
+        var algum = false;
+        Object.keys(marc).forEach(function (k) { if (marc[k]) { m[k]++; algum = true; } });
+        if (!algum) m.nenhum++;
+      });
+    });
+  });
+  Logger.log("SEM SINAL: " + c.semSinal + " de " + c.humanas + " humanas | com anexo qualquer: " + c.anexoQualquer +
+    " | anexo imagem: " + c.anexoImagem + " | anexo de outro tipo: " + c.anexoOutro);
+  Logger.log("MARCADORES entre os sem sinal: " + Object.keys(m).map(function (k) { return k + " " + m[k]; }).join(" | "));
+}
+
+/**
+ * Amostra sorteada (reservatório) de até `n` itens: cada item visto tem a mesma chance de ficar,
+ * sem guardar a lista inteira. `estado` = { n: <tamanho>, vistos: 0, itens: [] }.
+ */
+function sortear_(estado, item) {
+  estado.vistos++;
+  if (estado.itens.length < estado.n) { estado.itens.push(item); return; }
+  var j = Math.floor(Math.random() * estado.vistos);
+  if (j < estado.n) estado.itens[j] = item;
+}
+
+/**
+ * RÉGUA: para conferir as regras com o Gemini do Gmail, sorteia respostas SEM SINAL por marcador e
+ * loga só o LINK de cada uma (o id da mensagem não é conteúdo). Quem confere abre o link, pergunta
+ * ao Gemini e anota a letra. Nenhum texto, assunto ou endereço sai do Google.
+ */
+function amostraParaConferir() {
+  Logger.log("CONTA: " + contaEfetiva_() + (contaCerta_() ? " (correta)" : " — ERRADA, esperado " + CAIXA_ESPERADA));
+  if (!contaCerta_()) return;
+  var N = 15;
+  var grupos = {};
+  ["provavelRecusa", "pedeInformacao", "recebido", "mencionaProposta", "pergunta", "nenhum"].forEach(function (k) {
+    grupos[k] = { n: N, vistos: 0, itens: [] };
+  });
+  [[0, 90], [90, 90], [180, 90]].forEach(function (j) {
+    var envios = buscarEnvios_(j[1], j[0]);
+    var porFio = {};
+    envios.forEach(function (e) { if (!porFio[e.fio]) porFio[e.fio] = e; });
+    Object.keys(porFio).forEach(function (fio) {
+      var envio = porFio[fio];
+      GmailApp.getThreadById(fio).getMessages().forEach(function (msg) {
+        if (enderecos_(msg.getFrom())[0] === CAIXA_ESPERADA) return;
+        if (msg.getDate() < new Date(envio.data)) return;
+        var meta = metadadosDaMensagem_(msg, envio);
+        if (meta.automatica || meta.devolucao || ehInterna_(msg)) return;
+        if (meta.temAnexoOrcamento || meta.contemRecusa || meta.contemValor) return;
+        var marc = marcadoresDoTexto_(semCitacao_(msg.getPlainBody()));
+        var algum = false;
+        Object.keys(grupos).forEach(function (k) {
+          if (k !== "nenhum" && marc[k]) { sortear_(grupos[k], msg.getId()); algum = true; }
+        });
+        if (!algum) sortear_(grupos.nenhum, msg.getId());
+      });
+    });
+  });
+  var base = "https://mail.google.com/mail/?authuser=" + CAIXA_ESPERADA + "#all/";
+  Object.keys(grupos).forEach(function (k) {
+    Logger.log("== " + k + " (" + grupos[k].itens.length + " de " + grupos[k].vistos + ") ==");
+    grupos[k].itens.forEach(function (id, i) { Logger.log((i + 1) + ". " + base + id); });
+  });
+}
+
+/** Quanto do texto de cada mensagem vai à IA (o sistema aceita até 1600; o contexto, até 700). */
+var LIMITE_TRECHO_IA = 1500;
+var LIMITE_CONTEXTO_IA = 600;
+
+/**
+ * Anonimização para a IA (2026-11-18). Tira só o que identifica ou vale dinheiro: a parte citada, a
+ * assinatura, e-mails, links, CNPJ/CPF, telefones e valores em R$. Mantém números comuns (item 2,
+ * 250 unidades, 30/10) e palavras com inicial maiúscula ("Compra Direta", "Pregão Eletrônico",
+ * marcas): a versão antiga (anonimizar_) as trocava por [n] e [nome] e destruía justamente o que a
+ * IA precisa para ler uma dúvida. Nomes de pessoa só somem junto da saudação e da assinatura.
+ */
+function anonimizarParaIa_(corpo, limite) {
+  var t = semCitacao_(corpo);
+  var corte = t.search(/\n\s*(att\.?|atenciosamente|cordialmente|abra[cç]os?|grato|grata|--)\s*[,.;]?\s*(\n|$)|\s(fone\/fax|fone:|tel\.?:|cel\.?:|whatsapp|site:|e-mail:)/i);
+  if (corte !== -1) t = t.slice(0, corte);
+  for (var i = 0; i < 2; i++) {
+    t = t.replace(/^\s*(ol[aá]|oi|bom dia|boa tarde|boa noite|prezad[oa]s?|caro|cara)[^,.!?\n]{0,60}[,.!?]\s*/i, "");
+  }
+  return t
+    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]")
+    .replace(/(https?:\/\/|www\.)\S+/gi, "[link]")
+    .replace(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g, "[doc]")
+    .replace(/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/g, "[doc]")
+    .replace(/\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}/g, "[tel]")
+    .replace(/r\$\s*[\d.,]+/gi, "[valor]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, limite);
+}
+
+/** Quem escreveu: a Divisão (a caixa ou qualquer @camarasantos) ou o fornecedor. */
+function autorDoFio_(msg) {
+  var de = enderecos_(msg.getFrom())[0] || "";
+  return de === CAIXA_ESPERADA || /@camarasantos\.sp\.gov\.br$/.test(de) ? "camara" : "fornecedor";
+}
+
+/**
+ * As até 3 mensagens ANTERIORES do fio (da mais antiga à mais recente), anonimizadas, com o autor.
+ * É o contexto que a IA precisa para distinguir um orçamento novo de uma resposta a uma pergunta da
+ * Câmara sobre um orçamento já enviado (caso do proc. 92/2026). Mensagem sem texto é pulada.
+ */
+function contextoDoFio_(anteriores) {
+  var saida = [];
+  var lista = anteriores || [];
+  // De trás para frente, parando nas 3 primeiras COM texto. A versão que lia e anonimizava o fio
+  // inteiro para depois descartar quase tudo levou a leitura de 30 dias de ~12 s para 39,5 s (medido
+  // em 2026-11-18), no limite dos 40 s do sistema.
+  for (var i = lista.length - 1; i >= 0 && saida.length < 3; i--) {
+    var texto = anonimizarParaIa_(lista[i].getPlainBody(), LIMITE_CONTEXTO_IA);
+    if (texto) saida.unshift({ autor: autorDoFio_(lista[i]), texto: texto });
+  }
+  return saida;
+}
+
+/**
+ * Tira do texto o que identifica ou vale dinheiro, ANTES de qualquer cópia sair do Google:
+ * a parte citada, a assinatura, e-mails, links, CNPJ/CPF, telefones, valores e qualquer número.
+ * Fica a frase do fornecedor, que é o que a classificação precisa. É um filtro de melhor esforço:
+ * NOMES próprios escritos no texto não são removidos — confira o resultado antes de colar fora.
+ */
+function anonimizar_(corpo) {
+  var t = semCitacao_(corpo);
+  // Assinatura: despedida, ou o primeiro bloco de contato (fone, whatsapp, site...).
+  var corte = t.search(/\n\s*(att\.?|atenciosamente|cordialmente|abra[cç]os?|grato|grata|--)\s*[,.;]?\s*(\n|$)|\s(fone\/fax|fone:|tel\.?:|cel\.?:|whatsapp|site:|e-mail:)/i);
+  if (corte !== -1) t = t.slice(0, corte);
+  // Saudação com nome ("Olá Ana, boa tarde.", "Prezado Sr. Fulano,"): até 2 cláusulas iniciais.
+  for (var i = 0; i < 2; i++) {
+    t = t.replace(/^\s*(ol[aá]|oi|bom dia|boa tarde|boa noite|prezad[oa]s?|caro|cara)[^,.!?\n]{0,60}[,.!?]\s*/i, "");
+  }
+  return t
+    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]")
+    .replace(/(https?:\/\/|www\.)\S+/gi, "[link]")
+    .replace(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g, "[doc]")
+    .replace(/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/g, "[doc]")
+    .replace(/\(?\d{2}\)?\s?9?\d{4}[-\s]?\d{4}/g, "[tel]")
+    .replace(/r\$\s*[\d.,]+/gi, "[valor]")
+    .replace(/\d[\d.,]*/g, "[n]")
+    // Nome de pessoa/empresa: 2 ou mais palavras capitalizadas seguidas (nome de uma palavra só
+    // continua passando — melhor esforço).
+    .replace(/\b[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+(\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)+/g, "[nome]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 400);
+}
+
+/**
+ * RÉGUA com IA externa, por decisão do usuário (exceção SÓ para validar as regras): sorteia
+ * respostas sem sinal dos dois grupos que podem virar regra e loga o texto ANONIMIZADO, em blocos
+ * para colar no ChatGPT. O cabeçalho de cada item traz o grupo, o número e o fim do id, para as
+ * letras voltarem ao item certo. Não grava nada fora do log.
+ */
+function amostraAnonimizada() {
+  Logger.log("CONTA: " + contaEfetiva_() + (contaCerta_() ? " (correta)" : " — ERRADA, esperado " + CAIXA_ESPERADA));
+  if (!contaCerta_()) return;
+  var N = 15;
+  var grupos = { provavelRecusa: { n: N, vistos: 0, itens: [] } };
+  [[0, 90], [90, 90], [180, 90]].forEach(function (j) {
+    var envios = buscarEnvios_(j[1], j[0]);
+    var porFio = {};
+    envios.forEach(function (e) { if (!porFio[e.fio]) porFio[e.fio] = e; });
+    Object.keys(porFio).forEach(function (fio) {
+      var envio = porFio[fio];
+      GmailApp.getThreadById(fio).getMessages().forEach(function (msg) {
+        if (enderecos_(msg.getFrom())[0] === CAIXA_ESPERADA) return;
+        if (msg.getDate() < new Date(envio.data)) return;
+        var meta = metadadosDaMensagem_(msg, envio);
+        if (meta.automatica || meta.devolucao || ehInterna_(msg)) return;
+        if (meta.temAnexoOrcamento || meta.contemRecusa || meta.contemValor) return;
+        var corpo = msg.getPlainBody();
+        var marc = marcadoresDoTexto_(semCitacao_(corpo));
+        Object.keys(grupos).forEach(function (k) {
+          if (marc[k]) sortear_(grupos[k], { id: msg.getId(), texto: anonimizar_(corpo) });
+        });
+      });
+    });
+  });
+  Object.keys(grupos).forEach(function (k) {
+    Logger.log("=== GRUPO " + k + " (" + grupos[k].itens.length + " de " + grupos[k].vistos + ") ===");
+    var bloco = [];
+    grupos[k].itens.forEach(function (it, i) {
+      bloco.push("[" + k + " " + (i + 1) + " · " + it.id.slice(-6) + "] " + it.texto);
+      if (bloco.length === 5 || i === grupos[k].itens.length - 1) { Logger.log(bloco.join("\n")); bloco = []; }
+    });
+  });
+}
+
+/**
+ * Grupo de candidatas a DÚVIDA, a partir dos marcadores (já sem anexo/valor/recusa). Quem tem
+ * provável recusa fica de fora: recusa vence dúvida. null = não é candidata.
+ *  - pedeInformacao: pede/cita TR, especificação, quantidade, prazo, local…
+ *  - soPergunta: tem "?" mas sem as palavras acima;
+ *  - soRecebido: só confirma recebimento/promete retorno (controle: NÃO deve ser dúvida).
+ */
+function grupoDuvida_(marc) {
+  if (marc.vazio || marc.provavelRecusa) return null;
+  if (marc.pedeInformacao) return "pedeInformacao";
+  if (marc.pergunta) return "soPergunta";
+  if (marc.recebido && !marc.mencionaProposta) return "soRecebido";
+  return null;
+}
+
+/**
+ * RÉGUA de DÚVIDA (mesma exceção de amostraAnonimizada: texto anonimizado, só para validar a
+ * regra). Sorteia N respostas sem sinal por grupo de grupoDuvida_ e loga em blocos de 5.
+ */
+function amostraDuvida() {
+  Logger.log("CONTA: " + contaEfetiva_() + (contaCerta_() ? " (correta)" : " — ERRADA, esperado " + CAIXA_ESPERADA));
+  if (!contaCerta_()) return;
+  var N = 10;
+  var grupos = {
+    pedeInformacao: { n: N, vistos: 0, itens: [] },
+    soPergunta: { n: N, vistos: 0, itens: [] },
+    soRecebido: { n: N, vistos: 0, itens: [] },
+  };
+  [[0, 90], [90, 90], [180, 90]].forEach(function (j) {
+    var envios = buscarEnvios_(j[1], j[0]);
+    var porFio = {};
+    envios.forEach(function (e) { if (!porFio[e.fio]) porFio[e.fio] = e; });
+    Object.keys(porFio).forEach(function (fio) {
+      var envio = porFio[fio];
+      GmailApp.getThreadById(fio).getMessages().forEach(function (msg) {
+        if (enderecos_(msg.getFrom())[0] === CAIXA_ESPERADA) return;
+        if (msg.getDate() < new Date(envio.data)) return;
+        var meta = metadadosDaMensagem_(msg, envio);
+        if (meta.automatica || meta.devolucao || ehInterna_(msg)) return;
+        if (meta.temAnexoOrcamento || meta.contemRecusa || meta.contemValor) return;
+        var corpo = msg.getPlainBody();
+        var g = grupoDuvida_(marcadoresDoTexto_(semCitacao_(corpo)));
+        if (g) sortear_(grupos[g], { id: msg.getId(), texto: anonimizar_(corpo) });
+      });
+    });
+  });
+  Object.keys(grupos).forEach(function (k) {
+    Logger.log("=== GRUPO " + k + " (" + grupos[k].itens.length + " de " + grupos[k].vistos + ") ===");
+    var bloco = [];
+    grupos[k].itens.forEach(function (it, i) {
+      bloco.push("[" + k + " " + (i + 1) + " · " + it.id.slice(-6) + "] " + it.texto);
+      if (bloco.length === 5 || i === grupos[k].itens.length - 1) { Logger.log(bloco.join("\n")); bloco = []; }
+    });
+  });
+}
+
+/**
+ * RÉGUA EM LOTE: sorteia N (padrão 100) respostas SEM SINAL de qualquer grupo — as que sobraram
+ * depois das regras de anexo, valor e recusa — e loga o texto ANONIMIZADO em blocos de 10, para
+ * rotular de uma vez. O cabeçalho traz o número, o fim do id e os marcadores (P pergunta, I pede
+ * informação, R recebido) para medir cada regra depois. Mesma exceção de sigilo de amostraDuvida.
+ */
+function amostraLote() {
+  Logger.log("CONTA: " + contaEfetiva_() + (contaCerta_() ? " (correta)" : " — ERRADA, esperado " + CAIXA_ESPERADA));
+  if (!contaCerta_()) return;
+  var N = 100;
+  var amostra = { n: N, vistos: 0, itens: [] };
+  [[0, 90], [90, 90], [180, 90]].forEach(function (j) {
+    var envios = buscarEnvios_(j[1], j[0]);
+    var porFio = {};
+    envios.forEach(function (e) { if (!porFio[e.fio]) porFio[e.fio] = e; });
+    Object.keys(porFio).forEach(function (fio) {
+      var envio = porFio[fio];
+      GmailApp.getThreadById(fio).getMessages().forEach(function (msg) {
+        if (enderecos_(msg.getFrom())[0] === CAIXA_ESPERADA) return;
+        if (msg.getDate() < new Date(envio.data)) return;
+        var meta = metadadosDaMensagem_(msg, envio);
+        if (meta.automatica || meta.devolucao || ehInterna_(msg)) return;
+        if (meta.temAnexoOrcamento || meta.contemRecusa || meta.contemValor) return;
+        var corpo = msg.getPlainBody();
+        var marc = marcadoresDoTexto_(semCitacao_(corpo));
+        if (marc.vazio || marc.provavelRecusa) return; // já tratados: vazio não tem o que ler; recusa vai à fila
+        var tags = (marc.pergunta ? "P" : "") + (marc.pedeInformacao ? "I" : "") + (marc.recebido ? "R" : "");
+        sortear_(amostra, { id: msg.getId(), tags: tags || "-", texto: anonimizar_(corpo) });
+      });
+    });
+  });
+  Logger.log("=== LOTE: " + amostra.itens.length + " de " + amostra.vistos + " sem sinal ===");
+  var bloco = [];
+  amostra.itens.forEach(function (it, i) {
+    bloco.push("[" + (i + 1) + " · " + it.id.slice(-6) + " · " + it.tags + "] " + it.texto);
+    if (bloco.length === 10 || i === amostra.itens.length - 1) { Logger.log(bloco.join("\n")); bloco = []; }
+  });
+}
+
+/**
+ * Passo 2 do spike: Implantar → Nova implantação → App da Web
+ * (Executar como: eu; Quem pode acessar: Qualquer pessoa). O sistema chama
+ * com POST {"segredo": "...", "dias": 30, "desdeDias": 0}. Sem o segredo, nada é lido.
+ */
+function doPost(e) {
+  var segredo = PropertiesService.getScriptProperties().getProperty("SEGREDO");
+  var corpo = {};
+  try { corpo = JSON.parse(e.postData.contents); } catch (err) { corpo = {}; }
+  // Fail-closed (CLAUDE.md §9.45): sem segredo configurado, nega.
+  if (!segredo || corpo.segredo !== segredo) {
+    return ContentService.createTextOutput(JSON.stringify({ erro: "nao_autorizado" }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  // Conta errada: nada é lido. O sistema mostra só "formato inesperado"; a conta aparece no log.
+  if (!contaCerta_()) {
+    return ContentService.createTextOutput(JSON.stringify({ erro: "conta_errada", contaEfetiva: contaEfetiva_() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+  // Ação `trechos` (M30.d, arquivo trechosExemplos.gs): texto anonimizado de mensagens PEDIDAS por id.
+  if (corpo.acao === "trechos") return trechosResponder_(corpo);
+  var dias = Math.min(Math.max(Number(corpo.dias) || 30, 1), 90);
+  // desdeDias: começa a janela N dias atrás (0 = hoje). O sistema percorre o histórico em
+  // fatias ("hoje para trás"), porque uma leitura longa estoura o prazo da função dele.
+  var desdeDias = Math.min(Math.max(Number(corpo.desdeDias) || 0, 0), 1500);
+  var busca = buscarFios_(dias, desdeDias);
+  var env = buscarEnvios_(dias, desdeDias, busca.fios);
+  return ContentService.createTextOutput(JSON.stringify({
+    // Diagnóstico sem conteúdo: só a conta que executa e contagens.
+    diagnostico: {
+      versao: "ia-4",
+      contaEfetiva: Session.getEffectiveUser().getEmail(),
+      contaAtiva: Session.getActiveUser().getEmail() || "(vazia)",
+      fiosEncontrados: busca.fios.length,
+      fiosTruncados: busca.truncado,
+    },
+    envios: env,
+    respostas: buscarRespostas_(env),
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * RÉGUA COMPLETA: varre TODAS as respostas sem sinal (sem repetir a mesma mensagem, que aparece em
+ * duas janelas quando o fio cruza os 90 dias), em ordem FIXA (por id), e loga a `parte` pedida, de
+ * `tamanho` em `tamanho`, anonimizada, em blocos de 10. Rode amostraParte1, 2, 3 e 4 e cole os logs:
+ * juntas cobrem a fila inteira, sem sorteio e sem sobreposição. Mesma exceção de sigilo de
+ * amostraDuvida (texto anonimizado, só para validar as regras).
+ */
+function amostraParte_(parte, tamanho) {
+  Logger.log("CONTA: " + contaEfetiva_() + (contaCerta_() ? " (correta)" : " — ERRADA, esperado " + CAIXA_ESPERADA));
+  if (!contaCerta_()) return;
+  var vistos = {};
+  var todas = [];
+  [[0, 90], [90, 90], [180, 90]].forEach(function (j) {
+    var envios = buscarEnvios_(j[1], j[0]);
+    var porFio = {};
+    envios.forEach(function (e) { if (!porFio[e.fio]) porFio[e.fio] = e; });
+    Object.keys(porFio).forEach(function (fio) {
+      var envio = porFio[fio];
+      GmailApp.getThreadById(fio).getMessages().forEach(function (msg) {
+        if (enderecos_(msg.getFrom())[0] === CAIXA_ESPERADA) return;
+        if (msg.getDate() < new Date(envio.data)) return;
+        var id = msg.getId();
+        if (vistos[id]) return;
+        var meta = metadadosDaMensagem_(msg, envio);
+        if (meta.automatica || meta.devolucao || ehInterna_(msg)) return;
+        if (meta.temAnexoOrcamento || meta.contemRecusa || meta.contemValor) return;
+        var corpo = msg.getPlainBody();
+        var marc = marcadoresDoTexto_(semCitacao_(corpo));
+        if (marc.vazio || marc.provavelRecusa) return;
+        vistos[id] = true;
+        var tags = (marc.pergunta ? "P" : "") + (marc.pedeInformacao ? "I" : "") + (marc.recebido ? "R" : "");
+        todas.push({ id: id, tags: tags || "-", corpo: corpo });
+      });
+    });
+  });
+  todas.sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+  var ini = (parte - 1) * tamanho;
+  var fatia = todas.slice(ini, ini + tamanho);
+  Logger.log("=== PARTE " + parte + " de " + Math.ceil(todas.length / tamanho) + ": itens " + (ini + 1) + " a " +
+    (ini + fatia.length) + " de " + todas.length + " sem sinal ===");
+  var bloco = [];
+  fatia.forEach(function (it, i) {
+    bloco.push("[" + (ini + i + 1) + " · " + it.id.slice(-6) + " · " + it.tags + "] " + anonimizar_(it.corpo));
+    if (bloco.length === 10 || i === fatia.length - 1) { Logger.log(bloco.join("\n")); bloco = []; }
+  });
+}
+
+function amostraParte1() { amostraParte_(1, 90); }
+function amostraParte2() { amostraParte_(2, 90); }
+function amostraParte3() { amostraParte_(3, 90); }
+function amostraParte4() { amostraParte_(4, 90); }
+
+/** Fila inteira de uma vez (até 350). Se o log vier cortado, use amostraParte1..4. */
+function amostraTodas() { amostraParte_(1, 350); }
+
+/**
+ * MEDIÇÃO (só contagens): quantas das respostas indicadas trazem CNPJ escrito no texto próprio
+ * (sem a parte citada) e quantas dependem do PDF. Os ids vêm de fora, para a lista não entrar no
+ * repositório. Não loga texto, e-mail nem CNPJ — só números. Rode `medirCnpjNasRespostas_` por uma
+ * função-embrulho: function rodarMedicaoCnpj() { medirCnpjNasRespostas_(["id1", "id2"]); }
+ */
+function medirCnpjNasRespostas_(ids) {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var c = { total: 0, naoLida: 0, semCnpj: 0, umCnpj: 0, varios: 0, semCnpjComPdf: 0 };
+  ids.forEach(function (id) {
+    var msg;
+    try { msg = GmailApp.getMessageById(id); } catch (err) { msg = null; }
+    if (!msg) { c.naoLida++; return; }
+    c.total++;
+    // CNPJ da própria Câmara: tudo o que aparece nas mensagens que a caixa enviou no fio.
+    var camara = [];
+    msg.getThread().getMessages().forEach(function (m) {
+      if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return;
+      camara = camara.concat(cnpjsDoTexto_(m.getPlainBody(), []));
+    });
+    var achados = cnpjsDoTexto_(semCitacao_(msg.getPlainBody()), camara);
+    if (achados.length === 0) {
+      c.semCnpj++;
+      var pdfs = msg.getAttachments({ includeInlineImages: false })
+        .filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()); }).length;
+      if (pdfs > 0) c.semCnpjComPdf++;
+    } else if (achados.length === 1) c.umCnpj++;
+    else c.varios++;
+  });
+  Logger.log("MEDIÇÃO CNPJ " + JSON.stringify(c));
+}
+
+function rodarMedicaoCnpj() {
+  medirCnpjNasRespostas_(["199ca8ed1fe3a8fd","199ce2ca2bc74213","19b8f452582df9cf","19b999b5ea8f7bd6","19b9f292cc013674","19ba4c94739a4ecd","19bb348f5fd54b68","19bb3eeec24b0259","19bbba904494caed","19bbc87af016ec6f","19bbe235f0d2bc78","19bc6c6b3863f4d6","19be26174e6c0f71","19bfbc698426cdd1","19c2c19aac93a100","19c7cd2d3d531727","19cb9565e136dcd7","19cb9bbf064b1aca","19cbf4653526fb23","19cbf6ac8e332d3e","19cc41557add6b93","19cd432b2a8d37fd","19cd7968342ff8c4","19cd7da568c51a2e","19cd8d345eb9f293","19ce22cdb07523bc","19ce25f841a7405d","19d1a85ee61d5413","19d2b5fc3ee308b1","19d2b6015f6eddb0","19d2fbeb9ef0320c","19d2fd4409560e4f","19d3fdd1487a46a3","19d4030b65efee27","19d43a8edba12bbf","19d4432b683f837e","19d44c1da0186ad0","19d44c2126ffd8bc","19d90d7334e2bfe0","19dbfed0f2adf483","19dda6b0309b732e","19df9650fe7c6e9b","19dfe8588393a9cb","19e697c6685c53a2","19e6af281cb3f07a","19e75b3ff37950ce","19e8d88cd5460ea2","19e8f77780f757e3","19ea7622fb21848b","19ead9752e950dfe","19eadbc88e6c44a8","19eb18c33a22061e","19eb6e4d8dcc894c","19eb7d67523785d5","19eb7dd1e357ccd1","19eb7e677546cf6c","19ebc570df6bf8e9","19eccddab94ae503","19ed09939059941c","19edac1b390ae44f","19f22f2fb07cede3","19f23bcc5592c936","19f2488a73771077","19f27c9fa6f565cd","19f291c97c264c09","19f29273a581d67c","19f29408b89b260f","19f294260063c3d4","19f2d1f3103ab6cc","19f3727d0958ffc8","19f3767daf4204c2","19f376f89bcd27fb","19f482b5b6a253a9","19f4c12a879044d8","19f4e3057b90f4a5","19f7f4bc61cbe92a","19fa44f647f58e7d","19fa9b24c707ff09","19faf22e5b0883e6","19fc80996973646f","19fd22f4e3234dbb","19fd2346d056eba4","19fdd357d8902cf9","19ffba4029c53207","1a00ff6572968ca9","1a033db85c6c7d1d","1a033de5e8324409","1a039403dd2f0713","1a04697655170bfe","1a049b3f7afa1874","1a063f13ca6bf83a","1a06724e44adee73","1a068667a3360eea","1a06868cf54ff908","1a0687286489d23a","1a068921aca7b63c","1a069015570e3866","1a06984d5a42d844","1a06d61975faf429","1a06dd3590769714","1a080bf0767397c0","1a080c7f2865fd46","1a0813a3da65f36d","1a08238a0842897c","1a091bda194aad21","1a0aae7e30cf9730","1a0aaf5a59d9f1c3","1a0b0bb39077e5e6","1a0c55858d56cba9","1a0c58b4d4796491","1a0c59e654279828","1a0c5ca7fdc22a31","1a0c933485696454","1a0d0226e26c6485","1a0ee4160ceffced","1a0f3b9a53e2ca96","1a0f457f4e5ab164","1a0f47ea99fd54bf","1a0f4e1752a6f60d","1a0f777438fdd809","1a0f78c39245ae8f","1a10db0df19dc247","1a117efddc597b2c","1a11c5814e1cf020","1a11d00086ff7e4b","1a120385cff3c684","1a121bc3f8891b11","1a1225263a56f122","1a1359cd5f06c4a5","1a13a3f912ff824b","1a13c1f77bfa561e","1a140012fced7af2","1a140034e932d461","1a17828ff0d3a4c7","1a178399af42eee6","1a1784ebcffc8002","1a179c6f3f0089e4","1a17b046f43998c5","1a182d69bb6577b7","1a18de3027819903","1a1a6ef83a5ce911","1a1abf70e02ad59d","1a1b16ca165a2e42","1a1c5273b19cd613","1a1d04ae94320792","1a1eb86654fa3840"]);
+}
+
+Arquivo
+agendador:
+/**
+ * M30.d — Agendador da verificação de respostas e da exportação do levantamento (gatilho de hora em hora).
+ *
+ * POR QUE AQUI: o plano Hobby da Vercel não aceita cron mais frequente que uma vez por dia (e um cron
+ * a mais frequente faz o DEPLOY FALHAR). O gatilho do Google é gratuito, roda de hora em hora e já
+ * vive na conta da Divisão. Ele só CHAMA o sistema; quem lê a caixa, classifica e grava é o próprio
+ * sistema (rota /api/jobs/verificar-respostas), pelo mesmo caminho do botão "Verificar respostas".
+ *
+ * O QUE ESTE ARQUIVO NÃO FAZ: não lê e-mail, não envia e-mail, não guarda segredo no código. A URL do
+ * sistema e o segredo ficam em "Propriedades do script".
+ *
+ * Instalação (nesta ordem):
+ *   1. Projeto do Apps Script → novo arquivo "agendador" → colar este conteúdo → Salvar.
+ *   2. Configurações do projeto → Propriedades do script:
+ *        SISTEMA_URL = https://divisao-compras-cms.vercel.app   (só o endereço, sem barra nem caminho)
+ *        CRON_SECRET = <o MESMO valor da variável CRON_SECRET da Vercel>
+ *   3. Rodar `agendadorTeste` uma vez e autorizar (precisa da permissão "Conectar-se a um serviço
+ *      externo"). O log mostra só o código HTTP e contagens.
+ *   4. Rodar `agendadorInstalar` UMA vez: cria o gatilho de hora em hora.
+ *   Para parar: rodar `agendadorRemover`.
+ *
+ * NÃO use "Nova versão" na implantação só por causa deste arquivo: o app da web (doPost) não precisa dele.
+ */
+
+var AGENDADOR_FUNCAO = "agendadorVerificar";
+var AGENDADOR_CAMINHO = "/api/jobs/verificar-respostas";
+/** Logo depois da verificação: o sistema escreve o levantamento nas abas "Plataforma_*" da planilha. */
+var AGENDADOR_CAMINHO_EXPORTAR = "/api/jobs/exportar-levantamento";
+/** Por último: o sistema guarda, anonimizados, os casos que a Divisão decidiu como exemplo da IA. */
+var AGENDADOR_CAMINHO_EXEMPLOS = "/api/jobs/coletar-exemplos";
+
+/**
+ * Monta a chamada, ou devolve null se a configuração não presta. O segredo só viaja para um endereço
+ * https:// de HOST PURO (sem usuário, caminho, parâmetro ou porta estranha) e a chamada NÃO segue
+ * redirecionamento: o cabeçalho com o segredo nunca é reenviado a outro lugar.
+ */
+function agendadorPedido_(url, segredo, caminho) {
+  var origem = String(url || "").trim().replace(/\/+$/, "");
+  var chave = String(segredo || "").trim();
+  if (!/^https:\/\/[a-z0-9.-]+(:\d{1,5})?$/i.test(origem) || chave.length < 16) return null;
+  return {
+    url: origem + (caminho || AGENDADOR_CAMINHO),
+    opcoes: {
+      method: "get",
+      headers: { Authorization: "Bearer " + chave },
+      muteHttpExceptions: true,
+      followRedirects: false,
+    },
+  };
+}
+
+var AGENDADOR_CAMPOS_LOG = ["enviosNovos", "consultasNovas", "respostasClassificadas", "respostasNaFila", "emailsInvalidos"];
+
+/** Texto para o log: só contagens NUMÉRICAS de campos conhecidos. Nada que o servidor mande além disso é impresso. */
+function agendadorResumo_(json) {
+  if (!json || typeof json !== "object") return "sem resposta em JSON";
+  if (json.pulou) return "pulou (houve verificação há menos de 10 min)";
+  if (json.erro) return "falha informada pelo sistema";
+  var r = json.resumo;
+  if (!r || typeof r !== "object") return "sem resumo";
+  return AGENDADOR_CAMPOS_LOG.filter(function (k) { return typeof r[k] === "number"; })
+    .map(function (k) { return k + " " + r[k]; })
+    .join(" | ");
+}
+
+var AGENDADOR_CAMPOS_EXPORTACAO = ["envios", "consultas", "linhasConsultas"];
+
+/**
+ * Texto para o log da exportação: só contagens numéricas de campos conhecidos e o veredito da releitura
+ * (verdadeiro/falso). Nome de conferência, e-mail ou qualquer texto do servidor nunca é impresso.
+ */
+function agendadorResumoExportacao_(json) {
+  if (!json || typeof json !== "object") return "sem resposta em JSON";
+  if (json.pulou) return "pulou (houve exportação há menos de 10 min)";
+  var r = json.resumo;
+  if (!r || typeof r !== "object") return json.erro ? "falha informada pelo sistema" : "sem resumo";
+  var partes = AGENDADOR_CAMPOS_EXPORTACAO.filter(function (k) { return typeof r[k] === "number"; })
+    .map(function (k) { return k + " " + r[k]; });
+  partes.push(r.releituraOk === true ? "releitura OK" : "releitura DIVERGE");
+  if (Array.isArray(json.divergentes)) partes.push("conferências divergentes " + json.divergentes.length);
+  return partes.join(" | ");
+}
+
+var AGENDADOR_CAMPOS_EXEMPLOS = ["decisoes", "pedidos", "gravados", "atualizados", "semTexto", "restantes"];
+
+/** Texto para o log da coleta de exemplos: só contagens numéricas de campos conhecidos. */
+function agendadorResumoExemplos_(json) {
+  if (!json || typeof json !== "object") return "sem resposta em JSON";
+  if (json.erro) return "falha informada pelo sistema";
+  var r = json.resumo;
+  if (!r || typeof r !== "object") return "sem resumo";
+  return AGENDADOR_CAMPOS_EXEMPLOS.filter(function (k) { return typeof r[k] === "number"; })
+    .map(function (k) { return k + " " + r[k]; })
+    .join(" | ");
+}
+
+/** Faz uma chamada ao sistema e devolve { codigo, json }. Só o chamador decide se o código é falha. */
+function agendadorChamar_(props, caminho) {
+  var pedido = agendadorPedido_(props.getProperty("SISTEMA_URL"), props.getProperty("CRON_SECRET"), caminho);
+  if (!pedido) {
+    throw new Error("SISTEMA_URL ou CRON_SECRET ausente ou inválido nas Propriedades do script.");
+  }
+  var res = UrlFetchApp.fetch(pedido.url, pedido.opcoes);
+  var json = null;
+  try { json = JSON.parse(res.getContentText()); } catch (err) { json = null; }
+  return { codigo: res.getResponseCode(), json: json };
+}
+
+/**
+ * Chamada de cada hora: verifica as respostas e, em seguida, exporta o levantamento. Uma etapa que
+ * falha NÃO impede a outra; as falhas viram exceção no fim, para o Google avisar o dono por e-mail.
+ */
+function agendadorVerificar() {
+  if (!contaCerta_()) {
+    throw new Error("Conta errada (" + contaEfetiva_() + "): o agendador só roda na conta da Divisão.");
+  }
+  var props = PropertiesService.getScriptProperties();
+  var falhas = [];
+
+  var v = agendadorChamar_(props, AGENDADOR_CAMINHO);
+  Logger.log("AGENDADOR verificação: HTTP " + v.codigo + " | " + agendadorResumo_(v.json));
+  if (v.codigo !== 200) falhas.push("A verificação automática respondeu HTTP " + v.codigo + ".");
+
+  try {
+    var x = agendadorChamar_(props, AGENDADOR_CAMINHO_EXPORTAR);
+    Logger.log("AGENDADOR exportação: HTTP " + x.codigo + " | " + agendadorResumoExportacao_(x.json));
+    // 503 = planilha ainda não configurada no sistema: não é falha do gatilho, só aviso no log.
+    if (x.codigo !== 200 && x.codigo !== 503) falhas.push("A exportação do levantamento respondeu HTTP " + x.codigo + ".");
+  } catch (err) {
+    falhas.push("A exportação do levantamento não pôde ser chamada.");
+  }
+  try {
+    var e = agendadorChamar_(props, AGENDADOR_CAMINHO_EXEMPLOS);
+    Logger.log("AGENDADOR exemplos: HTTP " + e.codigo + " | " + agendadorResumoExemplos_(e.json));
+    // Falha aqui não derruba a verificação nem a exportação: só entra na lista que avisa o dono.
+    if (e.codigo !== 200) falhas.push("A coleta de exemplos respondeu HTTP " + e.codigo + ".");
+  } catch (err) {
+    falhas.push("A coleta de exemplos não pôde ser chamada.");
+  }
+  if (falhas.length > 0) throw new Error(falhas.join(" "));
+}
+
+/** Roda uma vez à mão, para conferir a configuração antes de instalar o gatilho. */
+function agendadorTeste() { agendadorVerificar(); }
+
+function agendadorRemover() {
+  ScriptApp.getProjectTriggers()
+    .filter(function (t) { return t.getHandlerFunction() === AGENDADOR_FUNCAO; })
+    .forEach(function (t) { ScriptApp.deleteTrigger(t); });
+}
+
+/** Cria o gatilho de hora em hora (apaga o anterior, então pode rodar de novo sem duplicar). */
+function agendadorInstalar() {
+  agendadorRemover();
+  ScriptApp.newTrigger(AGENDADOR_FUNCAO).timeBased().everyHours(1).create();
+  Logger.log("AGENDADOR: gatilho de hora em hora instalado.");
+}
+
+Arquivo:
+Auditoria Envios
+/** Por envio: data, nº do processo, destinatários. Por fio: respostas recebidas. Só números e ids. */
+function auditarEnviosA() { auditarEnvios_([[270, 90], [180, 90]]); }
+function auditarEnviosB() { auditarEnvios_([[90, 90], [0, 90]]); }
+
+function auditarEnvios_(fatias) {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var vistos = {}, envios = [], primeiroPorFio = {};
+  fatias.forEach(function (f) {
+    buscarEnvios_(f[1], f[0]).forEach(function (e) {
+      if (e.data < "2026-01-01" || vistos[e.id]) return;
+      vistos[e.id] = 1;
+      envios.push(e);
+      if (!primeiroPorFio[e.fio] || e.data < primeiroPorFio[e.fio]) primeiroPorFio[e.fio] = e.data;
+    });
+  });
+  var linhas = envios.map(function (e) {
+    return ["E", e.id, e.fio, e.data.slice(0, 10), e.processo || "-", e.destinatarios.length].join("|");
+  });
+  Object.keys(primeiroPorFio).forEach(function (fio) {
+    var desde = new Date(primeiroPorFio[fio]);
+    var rec = 0, dev = 0, aut = 0, interna = 0;
+    GmailApp.getThreadById(fio).getMessages().forEach(function (m) {
+      var de = enderecos_(m.getFrom())[0] || "";
+      if (de === CAIXA_ESPERADA || m.getDate() < desde) return;
+      rec++;
+      if (REMETENTE_DEVOLUCAO.test(de)) dev++;
+      else if (ehAutomatica_(m)) aut++;
+      else if (/@camarasantos\.sp\.gov\.br$/.test(de)) interna++;
+    });
+    linhas.push(["R", fio, rec, dev, aut, interna, Math.max(rec - dev - aut - interna, 0)].join("|"));
+  });
+  Logger.log("ENVIOS " + envios.length + " | FIOS " + Object.keys(primeiroPorFio).length);
+  for (var i = 0; i < linhas.length; i += 15) Logger.log(linhas.slice(i, i + 15).join("\n"));
+}
+
+Auditoria Cobertura
+
+/** Contagens por mês de 2026, só números. Compara o que a caixa tem com o que o sistema lê. */
+function auditarCobertura2026() {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var hoje = new Date();
+  for (var mes = 0; mes <= hoje.getMonth(); mes++) {
+    var ini = Utilities.formatDate(new Date(2026, mes, 1), "GMT-3", "yyyy/MM/dd");
+    var fim = Utilities.formatDate(new Date(2026, mes + 1, 1), "GMT-3", "yyyy/MM/dd");
+    var periodo = " after:" + ini + " before:" + fim;
+    Logger.log("2026-" + ("0" + (mes + 1)).slice(-2) +
+      " | enviados (qualquer assunto): " + contarFios_("in:sent" + periodo) +
+      " | enviados com 'Solicitação de Orçamento': " + contarFios_('in:sent subject:("Solicitação de Orçamento")' + periodo) +
+      " | recebidos (fios): " + contarFios_("in:inbox" + periodo));
+  }
+}
+
+function contarFios_(consulta) {
+  var total = 0, inicio = 0, lote;
+  do {
+    lote = GmailApp.search(consulta, inicio, 500);
+    total += lote.length;
+    inicio += lote.length;
+  } while (lote.length === 500);
+  return total;
+}
+
+Auditoria CObertura 1
+/** Ids dos fios (não o conteúdo) das solicitações enviadas em 2026, por mês. */
+function listarFiosEnvios2026() {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var hoje = new Date();
+  for (var mes = 0; mes <= hoje.getMonth(); mes++) {
+    var ini = Utilities.formatDate(new Date(2026, mes, 1), "GMT-3", "yyyy/MM/dd");
+    var fim = Utilities.formatDate(new Date(2026, mes + 1, 1), "GMT-3", "yyyy/MM/dd");
+    var q = 'in:sent subject:("Solicitação de Orçamento") after:' + ini + " before:" + fim;
+    var ids = [], inicio = 0, lote;
+    do {
+      lote = GmailApp.search(q, inicio, 500);
+      lote.forEach(function (t) { ids.push(t.getId()); });
+      inicio += lote.length;
+    } while (lote.length === 500);
+    Logger.log("2026-" + ("0" + (mes + 1)).slice(-2) + " (" + ids.length + "): " + ids.join(","));
+  }
+}
+
+Diagnóstico Faltantes:
+/** Por que 28 fios não entraram: só contagens e marcadores, nenhum texto. */
+function diagnosticarFiosFaltantes() {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var ids = ["19c4deaeea90bd21","19c29a4ebee5ab67","19d29faa3f557091","19cc42cc11461393","19e615a8f5d4eced","19e60b31ccdffe15","19edfc5e4ba0c9b9","19edfc2cd927e032","19ed7294325b7cf4","19e8eac3678b3876","19e855501d0adf64","19f23061ff4f5845","19fce43e45498094","1a0e92dfc6b3f490","1a0d427c08ca025e","1a0d41824af31525","1a080ad1b71150d9","1a0a6933680ed426","1a0a5156270a09ba","1a091a19994dd9ea","1a08c8fd6643395d","1a07c75bb758b2c2","1a06f42c5ec6d578","1a120ba1dd5065f4","1a1cb96437c8c1ed","1a1c1430053be382","1a1a25372cb20756","1a18c9a5741e0c66"];
+  ids.forEach(function (id) {
+    var t = GmailApp.getThreadById(id);
+    var msgs = t.getMessages();
+    var minhas = 0, minhasSemRe = 0, deOutro = 0, destinos = 0;
+    msgs.forEach(function (m) {
+      if (enderecos_(m.getFrom())[0] === CAIXA_ESPERADA) {
+        minhas++;
+        if (!/^\s*(re|res|enc|fwd?)\s*:/i.test(m.getSubject())) {
+          minhasSemRe++;
+          destinos = Math.max(destinos, enderecos_([m.getTo(), m.getCc(), m.getBcc()].join(",")).length);
+        }
+      } else if (/@camarasantos\.sp\.gov\.br$/.test(enderecos_(m.getFrom())[0] || "")) {
+        deOutro++;
+      }
+    });
+    Logger.log(id.slice(-6) + " | msgs " + msgs.length + " | enviadas pela caixa " + minhas +
+      " | sem Re/Enc " + minhasSemRe + " | de outro @camarasantos " + deOutro + " | destinatários " + destinos);
+  });
+}
+/** Nos 28 fios: o prefixo (re/enc/fwd), a posição no fio e quantos destinatários. Só números. */
+function diagnosticarPrefixos() {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var ids = ["19c4deaeea90bd21","19c29a4ebee5ab67","19d29faa3f557091","19cc42cc11461393","19e615a8f5d4eced","19e60b31ccdffe15","19edfc5e4ba0c9b9","19edfc2cd927e032","19ed7294325b7cf4","19e8eac3678b3876","19e855501d0adf64","19f23061ff4f5845","19fce43e45498094","1a0e92dfc6b3f490","1a0d427c08ca025e","1a0d41824af31525","1a080ad1b71150d9","1a0a6933680ed426","1a0a5156270a09ba","1a091a19994dd9ea","1a08c8fd6643395d","1a07c75bb758b2c2","1a06f42c5ec6d578","1a120ba1dd5065f4","1a1cb96437c8c1ed","1a1c1430053be382","1a1a25372cb20756","1a18c9a5741e0c66"];
+  ids.forEach(function (id) {
+    var msgs = GmailApp.getThreadById(id).getMessages();
+    var partes = [];
+    msgs.forEach(function (m, i) {
+      if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return;
+      var p = /^\s*(re|res|enc|fwd?)\s*:/i.exec(m.getSubject());
+      var dest = enderecos_([m.getTo(), m.getCc(), m.getBcc()].join(",")).length;
+      partes.push("#" + (i + 1) + " " + (p ? p[1].toLowerCase() : "sem") + " p/" + dest);
+    });
+    Logger.log(id.slice(-6) + " | " + partes.join(" ; "));
+  });
+}
+
+Levantamento2026
+/**
+ * Levantamento anual — quanto a Divisão produziu e a dificuldade de obter orçamentos (multi-ano).
+ *
+ * Mesmo projeto do Apps Script de `respostasCotacao.gs`: REUSA as funções dele (enderecos_,
+ * contaCerta_, semCitacao_, provavelRecusa_, sugestoesDoTexto_, ehAutomatica_, EXTENSOES_ORCAMENTO,
+ * numeroProcessoDoAssunto_/Corpo_), então a regra de "o que é recusa/orçamento/dúvida" fica em um
+ * lugar só. Todas as funções novas começam com "lv" ou "levantamento".
+ *
+ * O QUE MEDE (um ano por vez, caixa compras@, SÓ LEITURA — nunca envia, apaga nem move e-mail):
+ *   - e-mails de "Solicitação de Orçamento" enviados;
+ *   - destinatários (Para + Cc + Cco): total de contatos e e-mails distintos;
+ *   - para cada destinatário contatado, o desfecho: orçamento · recusa · dúvida · só confirmou/outra ·
+ *     sem resposta · endereço errado (devolução, INCLUSIVE a que está na lixeira e no spam).
+ *
+ * O texto do e-mail NÃO é gravado: só endereço, data, tipo, ligação e a classe da resposta.
+ *
+ * ORGANIZAÇÃO (pensada para durar): UMA PLANILHA POR ANO ("Levantamento AAAA — cotações por e-mail"),
+ * criada sozinha na primeira rodada do ano, mais UMA planilha de HISTÓRICO com uma linha por ano
+ * (produção e retorno lado a lado). Os ids ficam em Propriedades do script: LEVANTAMENTO_ID_AAAA e
+ * LEVANTAMENTO_HISTORICO_ID (a de 2026 é a antiga LEVANTAMENTO_ID, que continua valendo).
+ *
+ * Instalação / uso:
+ *   1. No projeto, arquivo "levantamento2026" → colar este conteúdo → Salvar.
+ *   2. Rodar `levantamento2026` (carga completa de 2026; autorizar Gmail + Planilhas + Drive). Para outro
+ *      ano: criar uma função embrulho `function levantamento2027() { levantamentoAno(2027); }`.
+ *   3. Se o log disser "FALTA", rode de novo: continua de onde parou, sem duplicar.
+ *   4. Rodar `levantamentoInstalarGatilho` UMA vez: sincroniza de hora em hora, sozinho, ano após ano.
+ *   5. Resultado: aba "Resumo AAAA" (e "Por mês") de cada planilha anual, e a planilha de histórico.
+ *
+ * LIMITES (leia antes de apresentar os números):
+ *   - A classe da resposta (orçamento/recusa/dúvida) é a das REGRAS do script, que só SUGEREM; a
+ *     confirmação humana mora no sistema (dashboard). Use este levantamento para volume e taxa de
+ *     retorno; use o dashboard quando precisar do número conferido caso a caso.
+ *   - "Sem resposta" é o teto: resposta de domínio compartilhado, de e-mail genérico (gmail…) ou de
+ *     remetente que não era destinatário não se liga a um destinatário certo — essas aparecem em
+ *     "respostas sem destinatário identificável".
+ *
+ * VIRADA DE ANO: automática. A partir de 1º de janeiro a sincronização cria a planilha do ano novo; de
+ * janeiro a abril continua atualizando também a do ano anterior (resposta e devolução de envio de dezembro
+ * chegam semanas depois). Depois de abril a planilha do ano anterior fica congelada.
+ *
+ * MANUTENÇÃO: o gatilho do Google é desativado se o dono da conta sair/for suspenso. Em Gatilhos (relógio
+ * no editor) → editar o gatilho → "Configurações de notificação de falha" → "Notificar imediatamente".
+ * Sinal de vida: "Atualizado em" na aba "Resumo AAAA" e na planilha de histórico.
+ *
+ * NÃO use "Nova versão" na implantação só por causa deste arquivo: o app da web (doPost) não precisa dele.
+ */
+
+var LV_ANO_COM_ID_ANTIGO = 2026; // a planilha deste ano usa a propriedade LEVANTAMENTO_ID (anterior ao multi-ano)
+var LV_ORCAMENTO_MS = 4.5 * 60 * 1000; // o Apps Script mata a execução em 6 min
+var LV_MAX_FIOS = 1500;
+var LV_MAX_DEVOLUCOES = 1000;
+
+var LV_ABA_ENVIOS = "Lev_Envios";
+var LV_ABA_DEST = "Lev_Destinatarios";
+var LV_ABA_RESP = "Lev_Respostas";
+var LV_ABA_DEV = "Lev_Devolucoes";
+var LV_ABA_MES = "Por mês";
+
+var LV_COL_ENVIOS = ["envioId", "fioId", "dataEnvio", "mes", "processo", "nDestinatarios", "link"];
+var LV_COL_DEST = ["envioId", "email", "dominio"];
+var LV_COL_RESP = ["mensagemId", "fioId", "envioId", "dataResposta", "tipo", "email", "ligacao", "destinatario", "pdfs", "classe", "link"];
+var LV_COL_DEV = ["mensagemId", "dataDevolucao", "local", "tipo", "categoria", "endereco", "fioId"];
+
+var LV_GENERICOS = {
+  "gmail.com": 1, "googlemail.com": 1, "hotmail.com": 1, "hotmail.com.br": 1, "outlook.com": 1,
+  "outlook.com.br": 1, "live.com": 1, "msn.com": 1, "yahoo.com": 1, "yahoo.com.br": 1, "ymail.com": 1,
+  "uol.com.br": 1, "bol.com.br": 1, "terra.com.br": 1, "ig.com.br": 1, "globo.com": 1, "globomail.com": 1,
+  "r7.com": 1, "zipmail.com.br": 1, "oi.com.br": 1, "icloud.com": 1, "me.com": 1, "protonmail.com": 1,
+  "proton.me": 1,
+};
+
+// =====================================================================================================
+// PARTE PURA (sem Gmail/Planilha): é o que a suíte testa. Marcadores usados pelo teste — não remover.
+// PURE-BEGIN
+// =====================================================================================================
+
+function lvDominio_(email) {
+  var i = String(email || "").lastIndexOf("@");
+  return i === -1 ? "" : String(email).slice(i + 1).toLowerCase();
+}
+
+/**
+ * Ligação do remetente aos destinatários do envio — MESMA regra de `ligarResposta.ts` do sistema.
+ * `destinatario` só vem preenchido quando a ligação é CERTA (e-mail exato ou domínio com 1 destinatário).
+ */
+function lvLigar_(remetente, destinatarios) {
+  if (destinatarios.indexOf(remetente) !== -1) return { tipo: "email_exato", destinatario: remetente };
+  var dom = lvDominio_(remetente);
+  if (LV_GENERICOS[dom]) return { tipo: "dominio_generico", destinatario: "" };
+  var doDominio = destinatarios.filter(function (d, i, a) { return lvDominio_(d) === dom && a.indexOf(d) === i; });
+  if (doDominio.length === 1) return { tipo: "dominio", destinatario: doDominio[0] };
+  return { tipo: doDominio.length > 1 ? "dominio_ambiguo" : "remetente_desconhecido", destinatario: "" };
+}
+
+/**
+ * Classe da resposta HUMANA. Definição do usuário (2026-11-18): orçamento é PDF anexo OU o corpo dizer
+ * que está enviando; precedência orçamento > recusa > dúvida; o resto (só confirmou o recebimento,
+ * prometeu retorno, sem sinal) é "outra".
+ */
+function lvClasse_(pdfs, recusa, orcamentoNoTexto, duvida) {
+  if (pdfs > 0 || orcamentoNoTexto) return "orcamento";
+  if (recusa) return "recusa";
+  if (duvida) return "duvida";
+  return "outra";
+}
+
+/** Atraso ("ainda tentando entregar") não é falha: o e-mail pode chegar. */
+function lvTipoDevolucao_(assunto) {
+  return /(delay|atraso|retard|ainda (n[aã]o|tentando)|still trying)/i.test(String(assunto || "")) ? "atraso" : "falha";
+}
+
+/** Por que a devolução aconteceu. Só `endereco_inexistente` conta como "destinatário errado". */
+function lvCategoriaFalha_(corpo) {
+  var t = String(corpo || "").normalize("NFC").toLowerCase();
+  if (/(mailbox full|over quota|quota exceeded|caixa (de entrada )?cheia|\b[45]\.2\.2\b)/.test(t)) return "caixa_cheia";
+  if (/(\b5\.1\.\d\b|user unknown|unknown user|no such user|address not found|(could not|couldn't) be found|does ?n[o']t exist|recipient (address )?rejected|invalid (recipient|address)|n[aã]o existe|n[aã]o foi encontrad|domain (name )?not found|dns error|nxdomain|unrouteable|user not found|mailbox (unavailable|not found)|no mailbox)/.test(t)) return "endereco_inexistente";
+  if (/(\b5\.7\.\d\b|spam|blocked|bloquead|policy|pol[ií]tica|rejected|rejeitad|denied|blacklist|reputation|dmarc|spf)/.test(t)) return "bloqueio";
+  return "outro";
+}
+
+function lvEmails_(texto) {
+  var achados = String(texto || "").match(/[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || [];
+  var saida = [];
+  achados.forEach(function (e) { e = e.toLowerCase(); if (saida.indexOf(e) === -1) saida.push(e); });
+  return saida;
+}
+
+/**
+ * Endereço(s) que falharam numa devolução. Ordem de confiança: cabeçalho X-Failed-Recipients (o Gmail
+ * preenche) → "Final-Recipient: rfc822; x" → e-mails do TRECHO inicial do corpo, antes da cópia da
+ * mensagem original (que cita TODOS os destinatários e daria falso positivo para o envio inteiro).
+ */
+function lvEnderecosFalhos_(cabecalhoFalha, corpo, caixa) {
+  function util(e) { return e !== caixa && !/^(mailer-daemon|postmaster)@/.test(e) && !/@(googlemail|google)\.com$/.test(e); }
+  var h = lvEmails_(cabecalhoFalha).filter(util);
+  if (h.length) return h.slice(0, 5);
+  var texto = String(corpo || "");
+  var fr = /(?:final|original)-recipient:\s*rfc822;\s*<?([^\s<>;]+@[^\s<>;]+)/i.exec(texto);
+  if (fr) { var e1 = lvEmails_(fr[1]).filter(util); if (e1.length) return e1.slice(0, 5); }
+  var corte = texto.search(/(original message|mensagem original|-{3,}\s*(original|forwarded)|message headers|^received:|content-type:\s*message|^to:\s|^from:\s)/im);
+  var cabeca = corte === -1 ? texto : texto.slice(0, corte);
+  return lvEmails_(cabeca).filter(util).slice(0, 5);
+}
+
+var LV_RANK = { outra: 1, duvida: 2, recusa: 3, orcamento: 4 };
+
+/**
+ * Consolida tudo em números. Unidade: o PAR (e-mail enviado × destinatário). Cada par cai em UM desfecho:
+ * orçamento > recusa > dúvida > outra (respondeu) · endereço errado · devolvido por outro motivo · sem
+ * resposta. Por isso `respondeu + enderecoErrado + devolvidoOutro + semResposta === destinatariosEnviados`.
+ *
+ * envios:      [{ id, data: Date, mes: "2026-03", destinatarios: ["a@b", …] }]
+ * respostas:   [{ envioId, tipo, classe, destinatario }]   (tipo: humana|automatica|devolucao|interna)
+ * devolucoes:  [{ id, local: "caixa"|"lixeira"|"spam", data: Date, tipo: "falha"|"atraso", categoria, endereco }]
+ */
+function lvConsolidar_(envios, respostas, devolucoes) {
+  var pares = {}, unicos = {}, indiceEndereco = {}, porMes = {};
+  var geral = {
+    emailsEnviados: envios.length, destinatariosEnviados: 0, destinatariosUnicos: 0,
+    orcamento: 0, recusa: 0, duvida: 0, outra: 0, respondeu: 0,
+    enderecoErrado: 0, devolvidoOutro: 0, semResposta: 0,
+    respostasHumanas: 0, respostasAutomaticas: 0, respostasInternas: 0,
+    respostasHumanasPorClasse: { orcamento: 0, recusa: 0, duvida: 0, outra: 0 },
+    respostasSemDestinatario: 0,
+    devolucoesFalha: 0, devolucoesAtraso: 0, devolucoesSemEndereco: 0, devolucoesSemEnvio: 0,
+    devolucoesPorLocal: { caixa: 0, lixeira: 0, spam: 0 },
+    respondeuMasDevolvido: 0,
+  };
+
+  envios.forEach(function (e) {
+    var visto = {};
+    e.destinatarios.forEach(function (d) {
+      if (visto[d]) return; // o mesmo endereço em Para e Cc é um destinatário só
+      visto[d] = 1;
+      pares[e.id + "|" + d] = { envio: e, email: d, rank: 0, devolucao: "" };
+      unicos[d] = 1;
+      (indiceEndereco[d] = indiceEndereco[d] || []).push(e);
+    });
+  });
+  Object.keys(indiceEndereco).forEach(function (d) {
+    indiceEndereco[d].sort(function (a, b) { return a.data.getTime() - b.data.getTime(); });
+  });
+
+  respostas.forEach(function (r) {
+    if (r.tipo === "automatica") { geral.respostasAutomaticas++; return; }
+    if (r.tipo === "interna") { geral.respostasInternas++; return; }
+    if (r.tipo !== "humana") return;
+    geral.respostasHumanas++;
+    if (geral.respostasHumanasPorClasse[r.classe] !== undefined) geral.respostasHumanasPorClasse[r.classe]++;
+    var par = r.destinatario ? pares[r.envioId + "|" + r.destinatario] : null;
+    if (!par) { geral.respostasSemDestinatario++; return; }
+    if ((LV_RANK[r.classe] || 0) > par.rank) par.rank = LV_RANK[r.classe] || 0;
+  });
+
+  var mensagensDev = {};
+  devolucoes.forEach(function (v) {
+    if (v.id && !mensagensDev[v.id]) { // uma mensagem com vários endereços conta uma vez por pasta
+      mensagensDev[v.id] = 1;
+      if (geral.devolucoesPorLocal[v.local] !== undefined) geral.devolucoesPorLocal[v.local]++;
+    }
+    if (v.tipo === "atraso") { geral.devolucoesAtraso++; return; }
+    geral.devolucoesFalha++;
+    if (!v.endereco) { geral.devolucoesSemEndereco++; return; }
+    // O envio a que a devolução pertence: o último que continha o endereço ANTES dela (tolerância de 1 min).
+    var candidatos = (indiceEndereco[v.endereco] || []).filter(function (e) { return e.data.getTime() <= v.data.getTime() + 60000; });
+    if (!candidatos.length) { geral.devolucoesSemEnvio++; return; }
+    var par = pares[candidatos[candidatos.length - 1].id + "|" + v.endereco];
+    if (!par.devolucao) par.devolucao = v.categoria; // várias devoluções do mesmo par contam uma vez
+  });
+
+  var nomes = { 1: "outra", 2: "duvida", 3: "recusa", 4: "orcamento" };
+  Object.keys(pares).forEach(function (k) {
+    var p = pares[k];
+    var m = porMes[p.envio.mes] = porMes[p.envio.mes] || {
+      mes: p.envio.mes, emails: 0, destinatarios: 0, orcamento: 0, recusa: 0, duvida: 0, outra: 0,
+      enderecoErrado: 0, devolvidoOutro: 0, semResposta: 0,
+    };
+    geral.destinatariosEnviados++;
+    m.destinatarios++;
+    var desfecho;
+    if (p.rank > 0) {
+      desfecho = nomes[p.rank];
+      geral.respondeu++;
+      if (p.devolucao === "endereco_inexistente") geral.respondeuMasDevolvido++;
+    } else if (p.devolucao === "endereco_inexistente") desfecho = "enderecoErrado";
+    else if (p.devolucao) desfecho = "devolvidoOutro";
+    else desfecho = "semResposta";
+    geral[desfecho]++;
+    m[desfecho]++;
+  });
+  envios.forEach(function (e) {
+    var m = porMes[e.mes] = porMes[e.mes] || {
+      mes: e.mes, emails: 0, destinatarios: 0, orcamento: 0, recusa: 0, duvida: 0, outra: 0,
+      enderecoErrado: 0, devolvidoOutro: 0, semResposta: 0,
+    };
+    m.emails++;
+  });
+  geral.destinatariosUnicos = Object.keys(unicos).length;
+  var meses = Object.keys(porMes).sort().map(function (k) { return porMes[k]; });
+  return { geral: geral, porMes: meses };
+}
+
+/**
+ * Janela (em dias) da sincronização incremental: desde a última rodada COMPLETA, mais 1 dia de folga,
+ * nunca menos de 2. Se o gatilho ficar parado, a janela cresce e cobre o buraco.
+ */
+function lvDiasDeJanela_(agora, ultimaOk) {
+  return Math.max(2, Math.ceil((agora - ultimaOk) / 86400000) + 1);
+}
+
+/** Anos que a sincronização cuida agora: o atual e, de janeiro a abril, também o anterior. */
+function lvAnosParaSincronizar_(agora) {
+  var ano = agora.getFullYear();
+  return agora.getMonth() < 4 ? [ano, ano - 1] : [ano];
+}
+
+/**
+ * Devolução pertence à planilha do ano se chegou de 1º/jan até 31/mar do ano seguinte: o aviso de um
+ * envio de dezembro pode chegar em janeiro/fevereiro, e tem de cair na planilha de dezembro.
+ */
+function lvDevolucaoDoAno_(data, ano) {
+  return data >= new Date(ano, 0, 1) && data < new Date(ano + 1, 3, 1);
+}
+
+function lvPct_(parte, todo) {
+  return todo > 0 ? Math.round((parte / todo) * 1000) / 10 : 0; // uma casa: 12,3
+}
+
+// =====================================================================================================
+// PURE-END
+// =====================================================================================================
+
+// ------------------------------------------------------------------------------------------ planilha
+
+function lvAba_(planilha, nome, cabecalho) {
+  var aba = planilha.getSheetByName(nome);
+  if (!aba) aba = planilha.insertSheet(nome);
+  if (aba.getLastRow() === 0) {
+    aba.getRange(1, 1, 1, cabecalho.length).setValues([cabecalho]).setFontWeight("bold").setBackground("#e8eaed");
+    aba.setFrozenRows(1);
+  }
+  return aba;
+}
+
+function lvIdDoAno_(ano) {
+  var props = PropertiesService.getScriptProperties();
+  return props.getProperty("LEVANTAMENTO_ID_" + ano) || (ano === LV_ANO_COM_ID_ANTIGO ? props.getProperty("LEVANTAMENTO_ID") : null);
+}
+
+function lvAbaResumo_(ano) { return "Resumo " + ano; }
+
+function lvPlanilha_(ano) {
+  var props = PropertiesService.getScriptProperties();
+  var id = lvIdDoAno_(ano);
+  var planilha;
+  if (id) {
+    planilha = SpreadsheetApp.openById(id);
+  } else {
+    planilha = SpreadsheetApp.create("Levantamento " + ano + " — cotações por e-mail");
+    props.setProperty("LEVANTAMENTO_ID_" + ano, planilha.getId());
+  }
+  lvAba_(planilha, LV_ABA_ENVIOS, LV_COL_ENVIOS);
+  lvAba_(planilha, LV_ABA_DEST, LV_COL_DEST);
+  lvAba_(planilha, LV_ABA_RESP, LV_COL_RESP);
+  lvAba_(planilha, LV_ABA_DEV, LV_COL_DEV);
+  var padrao = planilha.getSheetByName("Sheet1") || planilha.getSheetByName("Página1");
+  if (padrao && padrao.getLastRow() === 0 && planilha.getSheets().length > 1) planilha.deleteSheet(padrao);
+  return planilha;
+}
+
+function lvLer_(aba, nCol) {
+  var ultima = aba.getLastRow();
+  return ultima < 2 ? [] : aba.getRange(2, 1, ultima - 1, nCol).getValues();
+}
+
+function lvIds_(aba) {
+  var mapa = {};
+  lvLer_(aba, 1).forEach(function (l) { mapa[String(l[0])] = 1; });
+  return mapa;
+}
+
+function lvAnexar_(aba, linhas) {
+  if (linhas.length === 0) return;
+  aba.getRange(aba.getLastRow() + 1, 1, linhas.length, linhas[0].length).setValues(linhas);
+}
+
+function lvLink_(id) {
+  return "https://mail.google.com/mail/?authuser=" + encodeURIComponent(CAIXA_ESPERADA) + "#all/" + id;
+}
+
+function lvAno_(data) {
+  return Number(Utilities.formatDate(data, Session.getScriptTimeZone(), "yyyy"));
+}
+
+function lvMes_(data) {
+  return Utilities.formatDate(data, Session.getScriptTimeZone(), "yyyy-MM");
+}
+
+/** Busca paginada (o Gmail devolve até 100 por chamada aqui). `truncado` = havia mais que o teto. */
+function lvBuscar_(consulta, teto) {
+  var fios = [], inicio = 0;
+  while (fios.length < teto) {
+    var lote = GmailApp.search(consulta, inicio, Math.min(100, teto - fios.length));
+    fios = fios.concat(lote);
+    if (lote.length < 100) return { fios: fios, truncado: false };
+    inicio += lote.length;
+  }
+  return { fios: fios, truncado: GmailApp.search(consulta, inicio, 1).length > 0 };
+}
+
+/**
+ * O Gmail às vezes recusa uma leitura ("Operação do Gmail não permitida", visto em 2026-11-23 após 44 s de
+ * leitura): limite momentâneo ou conversa que mudou entre a busca e a leitura. Tenta 3 vezes, com pausa
+ * crescente; se continuar recusando devolve `null` e registra a conversa em `relato.fiosIlegiveis`, para
+ * UMA conversa ruim não derrubar a rodada inteira (e as 273 já lidas não serem refeitas).
+ */
+function lvComTentativas_(relato, rotulo, fn) {
+  var ultimo;
+  for (var t = 0; t < 3; t++) {
+    try { return fn(); } catch (e) { ultimo = e; Utilities.sleep(1500 * (t + 1)); }
+  }
+  relato.fiosIlegiveis = relato.fiosIlegiveis || [];
+  if (relato.fiosIlegiveis.length < 10) relato.fiosIlegiveis.push(rotulo + ": " + String(ultimo && ultimo.message || ultimo).slice(0, 80));
+  relato.nFiosIlegiveis = (relato.nFiosIlegiveis || 0) + 1;
+  return null;
+}
+
+/** Janela do Gmail para a carga completa do ano. */
+function lvJanela_(ano) { return "after:" + ano + "/01/01 before:" + (ano + 1) + "/01/01"; }
+
+// ------------------------------------------------------------------------------------ etapa 1: envios
+
+function lvEtapaEnvios_(planilha, inicio, relato, ano, dias) {
+  var abaEnv = lvAba_(planilha, LV_ABA_ENVIOS, LV_COL_ENVIOS);
+  var abaDest = lvAba_(planilha, LV_ABA_DEST, LV_COL_DEST);
+  var gravados = lvIds_(abaEnv);
+  var busca = lvBuscar_('in:sent subject:("Solicitação de Orçamento") ' + (dias ? "newer_than:" + dias + "d" : lvJanela_(ano)), LV_MAX_FIOS);
+  relato.truncadoEnvios = busca.truncado;
+  var novos = 0;
+  for (var f = 0; f < busca.fios.length; f++) {
+    if (Date.now() - inicio > LV_ORCAMENTO_MS) { relato.faltaEnvios = busca.fios.length - f; return false; }
+    var fio = busca.fios[f];
+    var linhasEnv = [], linhasDest = [];
+    var mensagens = lvComTentativas_(relato, "envio " + fio.getId(), function () { return fio.getMessages(); });
+    if (!mensagens) continue;
+    mensagens.forEach(function (m) {
+      if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return; // só o que a própria caixa enviou
+      if (/^\s*(re|res|enc|fwd?)\s*:/i.test(m.getSubject())) return; // resposta/encaminhamento não é solicitação
+      var data = m.getDate();
+      if (lvAno_(data) !== ano || gravados[m.getId()]) return;
+      var dests = enderecos_([m.getTo(), m.getCc(), m.getBcc()].join(","));
+      var processo = numeroProcessoDoAssunto_(m.getSubject()) || numeroProcessoDoCorpo_(m.getPlainBody()) || "";
+      linhasEnv.push([m.getId(), fio.getId(), data, lvMes_(data), processo, dests.length, lvLink_(m.getId())]);
+      dests.forEach(function (d) { linhasDest.push([m.getId(), d, lvDominio_(d)]); });
+      gravados[m.getId()] = 1;
+    });
+    lvAnexar_(abaEnv, linhasEnv);
+    lvAnexar_(abaDest, linhasDest);
+    novos += linhasEnv.length;
+  }
+  relato.enviosNovos = novos;
+  return true;
+}
+
+// --------------------------------------------------------------------------------- etapa 2: respostas
+
+function lvEtapaRespostas_(planilha, inicio, relato, ano, dias) {
+  var abaEnv = lvAba_(planilha, LV_ABA_ENVIOS, LV_COL_ENVIOS);
+  var abaDest = lvAba_(planilha, LV_ABA_DEST, LV_COL_DEST);
+  var abaResp = lvAba_(planilha, LV_ABA_RESP, LV_COL_RESP);
+  var gravadas = lvIds_(abaResp);
+
+  var destPorEnvio = {};
+  lvLer_(abaDest, 2).forEach(function (l) { (destPorEnvio[l[0]] = destPorEnvio[l[0]] || []).push(String(l[1])); });
+  var enviosPorFio = {}, ordemFios = [];
+  lvLer_(abaEnv, 3).forEach(function (l) {
+    var fioId = String(l[1]);
+    if (!enviosPorFio[fioId]) { enviosPorFio[fioId] = []; ordemFios.push(fioId); }
+    enviosPorFio[fioId].push({ id: String(l[0]), data: new Date(l[2]) });
+  });
+
+  if (dias) { // incremental: só os fios com mensagem recente (resposta nova chega em fio antigo)
+    var recentes = {};
+    lvBuscar_('in:anywhere subject:("Solicitação de Orçamento") newer_than:' + dias + "d", LV_MAX_FIOS).fios
+      .forEach(function (t) { recentes[t.getId()] = 1; });
+    ordemFios = ordemFios.filter(function (id) { return recentes[id]; });
+  }
+  var novas = 0;
+  for (var i = 0; i < ordemFios.length; i++) {
+    if (Date.now() - inicio > LV_ORCAMENTO_MS) { relato.faltaFios = ordemFios.length - i; relato.respostasNovas = novas; return false; }
+    var fioId = ordemFios[i];
+    var envs = enviosPorFio[fioId].sort(function (a, b) { return a.data.getTime() - b.data.getTime(); });
+    var mensagens = lvComTentativas_(relato, "resposta " + fioId, function () { return GmailApp.getThreadById(fioId).getMessages(); });
+    if (!mensagens) continue;
+    var linhas = [];
+    mensagens.forEach(function (m) {
+      var data = m.getDate();
+      var remetente = enderecos_(m.getFrom())[0] || "";
+      if (remetente === CAIXA_ESPERADA || gravadas[m.getId()] || data < envs[0].data) return;
+      // O envio a que a resposta pertence: o último do fio que veio antes dela.
+      var envio = envs[0];
+      envs.forEach(function (e) { if (e.data <= data) envio = e; });
+      var tipo, ligacao = { tipo: "", destinatario: "" }, pdfs = 0, classe = "";
+      if (REMETENTE_DEVOLUCAO.test(remetente)) tipo = "devolucao";
+      else if (lvDominio_(remetente) === "camarasantos.sp.gov.br") tipo = "interna";
+      else if (ehAutomatica_(m)) tipo = "automatica";
+      else {
+        tipo = "humana";
+        ligacao = lvLigar_(remetente, destPorEnvio[envio.id] || []);
+        pdfs = m.getAttachments({ includeInlineImages: false })
+          .filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()); }).length;
+        var proprio = semCitacao_(m.getPlainBody());
+        var recusa = provavelRecusa_(proprio);
+        var sug = sugestoesDoTexto_(proprio, recusa);
+        classe = lvClasse_(pdfs, recusa, sug.provavelOrcamento, sug.provavelDuvida);
+      }
+      linhas.push([m.getId(), fioId, envio.id, data, tipo, remetente, ligacao.tipo, ligacao.destinatario, pdfs, classe, lvLink_(m.getId())]);
+      gravadas[m.getId()] = 1;
+    });
+    lvAnexar_(abaResp, linhas);
+    novas += linhas.length;
+  }
+  relato.respostasNovas = novas;
+  return true;
+}
+
+// -------------------------------------------------------------------------------- etapa 3: devoluções
+
+/**
+ * Devoluções (e-mail devolvido, "Delivery Status Notification") do ano (até 31/mar do seguinte) em QUALQUER pasta: caixa de
+ * entrada, LIXEIRA e SPAM — `in:anywhere`. A devolução vira uma conversa própria, fora do fio do envio,
+ * por isso não dá para achá-la só olhando as respostas.
+ */
+function lvEtapaDevolucoes_(planilha, inicio, relato, ano, dias) {
+  var aba = lvAba_(planilha, LV_ABA_DEV, LV_COL_DEV);
+  var gravadas = lvIds_(aba);
+  var consulta = "in:anywhere " + (dias ? "newer_than:" + dias + "d" : "after:" + ano + "/01/01 before:" + (ano + 1) + "/04/01") +
+    ' (from:(mailer-daemon OR postmaster) OR subject:("Delivery Status Notification" OR undeliverable OR "Mail delivery failed" OR "Returned mail" OR "não entregue" OR "falha na entrega"))';
+  var busca = lvBuscar_(consulta, LV_MAX_DEVOLUCOES);
+  relato.truncadoDevolucoes = busca.truncado;
+  for (var f = 0; f < busca.fios.length; f++) {
+    if (Date.now() - inicio > LV_ORCAMENTO_MS) { relato.faltaDevolucoes = busca.fios.length - f; return false; }
+    var fio = busca.fios[f];
+    var lido = lvComTentativas_(relato, "devolução " + fio.getId(), function () {
+      return { local: fio.isInTrash() ? "lixeira" : fio.isInSpam() ? "spam" : "caixa", mensagens: fio.getMessages() };
+    });
+    if (!lido) continue;
+    var local = lido.local;
+    var linhas = [];
+    lido.mensagens.forEach(function (m) {
+      var remetente = enderecos_(m.getFrom())[0] || "";
+      if (!REMETENTE_DEVOLUCAO.test(remetente) && !/(delivery status|undeliver|mail delivery failed|returned mail|n[aã]o entregue|falha na entrega)/i.test(m.getSubject() || "")) return;
+      var data = m.getDate();
+      if (!lvDevolucaoDoAno_(data, ano) || gravadas[m.getId()]) return;
+      var corpo = m.getPlainBody();
+      var tipo = lvTipoDevolucao_(m.getSubject());
+      var categoria = tipo === "falha" ? lvCategoriaFalha_(corpo) : "";
+      var enderecos = lvEnderecosFalhos_(m.getHeader("X-Failed-Recipients"), corpo, CAIXA_ESPERADA);
+      if (enderecos.length === 0) enderecos = [""]; // fica registrada como "sem endereço identificado"
+      enderecos.forEach(function (e) { linhas.push([m.getId(), data, local, tipo, categoria, e, fio.getId()]); });
+      gravadas[m.getId()] = 1;
+    });
+    lvAnexar_(aba, linhas);
+  }
+  return true;
+}
+
+// ----------------------------------------------------------------------------------- etapa 4: resumo
+
+function lvCarregarEConsolidar_(planilha) {
+  var dests = {};
+  lvLer_(lvAba_(planilha, LV_ABA_DEST, LV_COL_DEST), 2).forEach(function (l) { (dests[l[0]] = dests[l[0]] || []).push(String(l[1])); });
+  var envios = lvLer_(lvAba_(planilha, LV_ABA_ENVIOS, LV_COL_ENVIOS), 4).map(function (l) {
+    // O mês vem da DATA, não da coluna "mes": o Sheets converte o texto "2026-05" em data, e lido de
+    // volta virava "Fri May 01 2026…", que também desordenava os meses (visto na 1ª rodada, 2026-11-23).
+    var data = new Date(l[2]);
+    return { id: String(l[0]), data: data, mes: lvMes_(data), destinatarios: dests[l[0]] || [] };
+  });
+  var respostas = lvLer_(lvAba_(planilha, LV_ABA_RESP, LV_COL_RESP), 10).map(function (l) {
+    return { envioId: String(l[2]), tipo: String(l[4]), destinatario: String(l[7]), classe: String(l[9]) };
+  });
+  var devolucoes = lvLer_(lvAba_(planilha, LV_ABA_DEV, LV_COL_DEV), 6).map(function (l) {
+    return { id: String(l[0]), data: new Date(l[1]), local: String(l[2]), tipo: String(l[3]), categoria: String(l[4]), endereco: String(l[5]) };
+  });
+  return lvConsolidar_(envios, respostas, devolucoes);
+}
+
+function lvEscreverResumo_(planilha, r, ano) {
+  var g = r.geral, N = g.destinatariosEnviados;
+  var pct = function (n) { return lvPct_(n, N) / 100; };
+  var linhas = [
+    ["LEVANTAMENTO " + ano + " — SOLICITAÇÕES DE ORÇAMENTO POR E-MAIL", "", ""],
+    ["Gerado em", Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm"), ""],
+    ["", "", ""],
+    ["PRODUÇÃO", "Quantidade", "% dos destinatários"],
+    ["E-mails de solicitação enviados", g.emailsEnviados, ""],
+    ["Destinatários contatados (soma de todos os e-mails)", N, ""],
+    ["Destinatários distintos (endereços diferentes)", g.destinatariosUnicos, ""],
+    ["Média de destinatários por e-mail", g.emailsEnviados ? Math.round((N / g.emailsEnviados) * 10) / 10 : 0, ""],
+    ["", "", ""],
+    ["O QUE ACONTECEU COM CADA DESTINATÁRIO CONTATADO", "Quantidade", "% dos destinatários"],
+    ["Responderam (qualquer resposta de pessoa)", g.respondeu, pct(g.respondeu)],
+    ["    entregaram orçamento (PDF ou \"segue orçamento\")", g.orcamento, pct(g.orcamento)],
+    ["    recusaram (negativa)", g.recusa, pct(g.recusa)],
+    ["    tiraram dúvida", g.duvida, pct(g.duvida)],
+    ["    só confirmaram recebimento / outra", g.outra, pct(g.outra)],
+    ["Sem resposta", g.semResposta, pct(g.semResposta)],
+    ["E-mail devolvido: endereço errado/inexistente (inclui lixeira)", g.enderecoErrado, pct(g.enderecoErrado)],
+    ["E-mail devolvido: outro motivo (caixa cheia, bloqueio…)", g.devolvidoOutro, pct(g.devolvidoOutro)],
+    ["Conferência: soma dos desfechos = destinatários contatados",
+      g.respondeu + g.semResposta + g.enderecoErrado + g.devolvidoOutro === N ? "OK" : "DIVERGE", ""],
+    ["", "", ""],
+    ["RETORNO ÚTIL (só orçamento + dúvida + recusa, regra do dashboard)", g.orcamento + g.duvida + g.recusa, pct(g.orcamento + g.duvida + g.recusa)],
+    ["SEM RETORNO ÚTIL (sem resposta + só confirmou + devolvidos)", N - g.orcamento - g.duvida - g.recusa, pct(N - g.orcamento - g.duvida - g.recusa)],
+    ["", "", ""],
+    ["BASTIDORES (para interpretar os números acima)", "Quantidade", ""],
+    ["Mensagens de resposta de pessoas (humanas)", g.respostasHumanas, ""],
+    ["    das quais orçamento / recusa / dúvida / outra",
+      g.respostasHumanasPorClasse.orcamento + " / " + g.respostasHumanasPorClasse.recusa + " / " + g.respostasHumanasPorClasse.duvida + " / " + g.respostasHumanasPorClasse.outra, ""],
+    ["Respostas sem destinatário identificável (domínio compartilhado, gmail/hotmail…) — \"Sem resposta\" é o teto", g.respostasSemDestinatario, ""],
+    ["Respostas automáticas (ausência, \"recebemos sua mensagem\")", g.respostasAutomaticas, ""],
+    ["Respostas internas (da própria Câmara)", g.respostasInternas, ""],
+    ["Destinatários que responderam mesmo com devolução registrada", g.respondeuMasDevolvido, ""],
+    ["Devoluções definitivas lidas (todas as pastas)", g.devolucoesFalha, ""],
+    ["    encontradas na lixeira / spam / caixa",
+      g.devolucoesPorLocal.lixeira + " / " + g.devolucoesPorLocal.spam + " / " + g.devolucoesPorLocal.caixa + " (mensagens, falha + atraso)", ""],
+    ["    sem endereço identificável (podem ser de outros e-mails da caixa)", g.devolucoesSemEndereco, ""],
+    ["    de endereço que não foi destinatário de nenhum envio de " + ano + " (inclui avisos de dezembro do ano anterior)", g.devolucoesSemEnvio, ""],
+    ["Avisos de atraso de entrega (não contam como erro)", g.devolucoesAtraso, ""],
+    ["", "", ""],
+    ["COMO LER", "", ""],
+    ["Classe da resposta (orçamento/recusa/dúvida) é a das regras do script, que só sugerem; confira casos duvidosos no dashboard.", "", ""],
+    ["\"Orçamento\" = PDF anexo ou corpo dizendo que está enviando. Confirmar recebimento NÃO conta como resposta útil.", "", ""],
+  ];
+  var aba = planilha.getSheetByName(lvAbaResumo_(ano)) || planilha.insertSheet(lvAbaResumo_(ano), 0);
+  aba.clear();
+  aba.getRange(1, 1, linhas.length, 3).setValues(linhas);
+  linhas.forEach(function (l, i) { // cabeçalhos de bloco: título, ou a linha cuja 2ª coluna é "Quantidade"
+    if (i === 0 || l[1] === "Quantidade" || l[0] === "COMO LER") aba.getRange(i + 1, 1, 1, 3).setFontWeight("bold").setBackground("#e8eaed");
+    if (typeof l[2] === "number") aba.getRange(i + 1, 3).setNumberFormat("0.0%");
+  });
+  aba.setColumnWidth(1, 560);
+  aba.setColumnWidth(2, 120);
+  aba.setColumnWidth(3, 150);
+
+  var cab = ["Mês", "E-mails enviados", "Destinatários", "Orçamento", "Recusa", "Dúvida", "Só confirmou/outra", "Sem resposta", "Endereço errado", "Devolvido (outro)", "% retorno útil"];
+  var corpo = r.porMes.map(function (m) {
+    var util = m.orcamento + m.recusa + m.duvida;
+    return [m.mes, m.emails, m.destinatarios, m.orcamento, m.recusa, m.duvida, m.outra, m.semResposta, m.enderecoErrado, m.devolvidoOutro,
+      m.destinatarios ? util / m.destinatarios : 0];
+  });
+  var mes = planilha.getSheetByName(LV_ABA_MES) || planilha.insertSheet(LV_ABA_MES, 1);
+  mes.clear();
+  mes.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight("bold").setBackground("#e8eaed");
+  if (corpo.length) {
+    mes.getRange(2, 1, corpo.length, 1).setNumberFormat("@"); // texto: senão "2026-05" vira data
+    mes.getRange(2, 1, corpo.length, cab.length).setValues(corpo);
+    mes.getRange(2, cab.length, corpo.length, 1).setNumberFormat("0.0%");
+  }
+  mes.setFrozenRows(1);
+}
+
+// ------------------------------------------------------------------------------------- histórico
+
+/** Planilha de histórico: UMA linha por ano, para comparar a produção ao longo dos anos. */
+function lvPlanilhaHistorico_() {
+  var props = PropertiesService.getScriptProperties();
+  var id = props.getProperty("LEVANTAMENTO_HISTORICO_ID");
+  var planilha;
+  if (id) planilha = SpreadsheetApp.openById(id);
+  else {
+    planilha = SpreadsheetApp.create("Levantamento — histórico por ano (cotações por e-mail)");
+    props.setProperty("LEVANTAMENTO_HISTORICO_ID", planilha.getId());
+  }
+  return planilha;
+}
+
+var LV_COL_HISTORICO = ["Ano", "E-mails enviados", "Destinatários contatados", "Destinatários distintos", "Orçamento", "Recusa", "Dúvida",
+  "Só confirmou/outra", "Sem resposta", "Endereço errado", "Devolvido (outro)", "% retorno útil", "% endereço errado", "Atualizado em", "Planilha do ano"];
+
+function lvAtualizarHistorico_(ano, g, urlAno) {
+  var planilha = lvPlanilhaHistorico_();
+  var aba = planilha.getSheetByName("Histórico") || planilha.insertSheet("Histórico", 0);
+  if (aba.getLastRow() === 0) {
+    aba.getRange(1, 1, 1, LV_COL_HISTORICO.length).setValues([LV_COL_HISTORICO]).setFontWeight("bold").setBackground("#e8eaed");
+    aba.setFrozenRows(1);
+  }
+  var N = g.destinatariosEnviados;
+  var linha = [ano, g.emailsEnviados, N, g.destinatariosUnicos, g.orcamento, g.recusa, g.duvida, g.outra, g.semResposta,
+    g.enderecoErrado, g.devolvidoOutro, N ? (g.orcamento + g.recusa + g.duvida) / N : 0, N ? g.enderecoErrado / N : 0,
+    Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy HH:mm"), urlAno];
+  var anos = lvLer_(aba, 1).map(function (l) { return Number(l[0]); });
+  var posicao = anos.indexOf(ano);
+  var numeroLinha = posicao === -1 ? aba.getLastRow() + 1 : posicao + 2;
+  aba.getRange(numeroLinha, 1, 1, linha.length).setValues([linha]);
+  aba.getRange(numeroLinha, 12, 1, 2).setNumberFormat("0.0%");
+  if (aba.getLastRow() > 2) aba.getRange(2, 1, aba.getLastRow() - 1, linha.length).sort(1);
+}
+
+// ------------------------------------------------------------------------------------- ponto de entrada
+
+/** Roda as etapas de UM ano. Devolve true se terminou tudo (e então grava resumo + histórico). */
+function lvRodarAno_(ano, inicio, relato, dias) {
+  var planilha = lvPlanilha_(ano);
+  var completo = lvEtapaEnvios_(planilha, inicio, relato, ano, dias) &&
+    lvEtapaRespostas_(planilha, inicio, relato, ano, dias) &&
+    lvEtapaDevolucoes_(planilha, inicio, relato, ano, dias);
+  if (completo) {
+    var r = lvCarregarEConsolidar_(planilha);
+    lvEscreverResumo_(planilha, r, ano);
+    lvAtualizarHistorico_(ano, r.geral, planilha.getUrl());
+  }
+  relato.planilha = planilha.getUrl();
+  return completo;
+}
+
+var LV_PROP_ULTIMA_OK = "LEVANTAMENTO_ULTIMA_OK";
+var LV_GATILHO_FUNCAO = "levantamentoSincronizar";
+
+/**
+ * CARGA COMPLETA de um ano (padrão: o ano atual). Idempotente e retomável: se o tempo acabar, o log diz
+ * "FALTA" e basta rodar de novo. Ao terminar o ano ATUAL, grava a base da sincronização horária.
+ */
+function levantamentoAno(ano) {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_() + " — esperado " + CAIXA_ESPERADA); return; }
+  var inicio = Date.now();
+  var anoAtual = new Date().getFullYear();
+  ano = typeof ano === "number" ? ano : anoAtual;
+  var relato = { ano: ano };
+  var completo = lvRodarAno_(ano, inicio, relato);
+  if (completo && ano === anoAtual) PropertiesService.getScriptProperties().setProperty(LV_PROP_ULTIMA_OK, String(inicio));
+  Logger.log("PLANILHA: " + relato.planilha);
+  Logger.log("RELATO " + JSON.stringify(relato));
+  if (relato.nFiosIlegiveis) Logger.log("ATENÇÃO: " + relato.nFiosIlegiveis + " conversa(s) o Gmail recusou ler após 3 tentativas e foram puladas (veja fiosIlegiveis no RELATO). Rode de novo: elas são retentadas.");
+  if (relato.truncadoEnvios) Logger.log("ATENÇÃO: há mais envios que o teto (" + LV_MAX_FIOS + "). Aumente LV_MAX_FIOS.");
+  if (relato.truncadoDevolucoes) Logger.log("ATENÇÃO: há mais devoluções que o teto (" + LV_MAX_DEVOLUCOES + "). Aumente LV_MAX_DEVOLUCOES.");
+  Logger.log(completo
+    ? "COMPLETO. Resumo gravado na aba \"" + lvAbaResumo_(ano) + "\" e no histórico."
+    : "FALTA processar (envios: " + (relato.faltaEnvios || 0) + ", fios: " + (relato.faltaFios || 0) + ", devoluções: " + (relato.faltaDevolucoes || 0) +
+      "). Rode de novo — continua de onde parou. O resumo só é gravado quando tudo termina.");
+}
+
+/** Atalho do editor para a carga completa de 2026. Para outros anos: function levantamento2027() { levantamentoAno(2027); } */
+function levantamento2026() { levantamentoAno(2026); }
+
+/**
+ * Sincronização incremental (gatilho de hora em hora): lê só o que é recente — envios novos, fios com
+ * mensagem recente e devoluções recentes — do ano atual (e, de janeiro a abril, também do anterior, se
+ * ele já tem planilha). A janela parte da última rodada COMPLETA, então uma falha do gatilho é coberta
+ * pela rodada seguinte. Exige uma carga completa do ano atual antes (é ela que grava a base). No
+ * primeiro dia de um ano novo cria a planilha dele sozinha.
+ */
+function levantamentoSincronizar() {
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_() + " — esperado " + CAIXA_ESPERADA); return; }
+  var trava = LockService.getScriptLock(); // evita sobrepor uma rodada manual ou a anterior
+  if (!trava.tryLock(5000)) { Logger.log("Outra execução em andamento; esta foi pulada."); return; }
+  try {
+    var inicio = Date.now();
+    var props = PropertiesService.getScriptProperties();
+    var ultima = Number(props.getProperty(LV_PROP_ULTIMA_OK));
+    if (!ultima) { Logger.log("Sem base: rode a carga completa (levantamentoAno) até COMPLETO antes de sincronizar."); return; }
+    var dias = lvDiasDeJanela_(inicio, ultima);
+    var anoAtual = new Date(inicio).getFullYear();
+    var tudoOk = true, relatos = [];
+    lvAnosParaSincronizar_(new Date(inicio)).forEach(function (ano) {
+      if (ano !== anoAtual && !lvIdDoAno_(ano)) return; // ano anterior sem planilha: nunca foi carregado, não inventa
+      var relato = { ano: ano, janelaDias: dias };
+      try {
+        if (!lvRodarAno_(ano, inicio, relato, dias)) tudoOk = false;
+      } catch (e) {
+        relato.erro = String(e && e.message || e).slice(0, 200);
+        tudoOk = false;
+      }
+      delete relato.planilha;
+      relatos.push(relato);
+    });
+    if (tudoOk) props.setProperty(LV_PROP_ULTIMA_OK, String(inicio)); // início, não fim: o que chegou durante a rodada entra na próxima
+    Logger.log("RELATOS " + JSON.stringify(relatos) + " | " + (tudoOk ? "COMPLETO" : "INCOMPLETO: a próxima rodada retoma (a base não avançou)") +
+      " | " + Math.round((Date.now() - inicio) / 1000) + "s");
+  } finally {
+    trava.releaseLock();
+  }
+}
+
+/** Instala o gatilho de hora em hora (rode UMA vez). Remove duplicado antes, então é seguro repetir. */
+function levantamentoInstalarGatilho() {
+  levantamentoRemoverGatilho();
+  ScriptApp.newTrigger(LV_GATILHO_FUNCAO).timeBased().everyHours(1).create();
+  Logger.log("Gatilho instalado: " + LV_GATILHO_FUNCAO + " a cada 1 hora.");
+}
+
+function levantamentoRemoverGatilho() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === LV_GATILHO_FUNCAO) ScriptApp.deleteTrigger(t);
+  });
+}
+
+/** Só recalcula resumo e histórico de um ano a partir do que já está nas abas (sem ler o Gmail). */
+function levantamentoResumoSemGmail(ano) {
+  ano = typeof ano === "number" ? ano : new Date().getFullYear();
+  var planilha = lvPlanilha_(ano);
+  var r = lvCarregarEConsolidar_(planilha);
+  lvEscreverResumo_(planilha, r, ano);
+  lvAtualizarHistorico_(ano, r.geral, planilha.getUrl());
+  Logger.log("Resumo recalculado: " + planilha.getUrl());
+}
+
+/** Imprime o resumo de um ano no log (contagens — sem e-mail, texto ou nome). */
+function levantamentoResumoLog(ano) {
+  ano = typeof ano === "number" ? ano : new Date().getFullYear();
+  var aba = lvPlanilha_(ano).getSheetByName(lvAbaResumo_(ano));
+  if (!aba) { Logger.log("Rode a carga completa de " + ano + " até COMPLETO primeiro."); return; }
+  aba.getDataRange().getValues().forEach(function (l) {
+    if (l[0] !== "") Logger.log(l[0] + (l[1] !== "" ? ": " + l[1] : "") + (l[2] !== "" && typeof l[2] === "number" ? " (" + Math.round(l[2] * 1000) / 10 + "%)" : ""));
+  });
+}
+/**
+ * PROVA REAL do Levantamento (Apps Script do projeto de `levantamento2026.gs` + `respostasCotacao.gs`).
+ * Cole NO MESMO projeto: reaproveita lvPlanilha_, lvBuscar_, lvJanela_, lvIds_, lvLer_, lvLink_, enderecos_,
+ * CAIXA_ESPERADA, REMETENTE_DEVOLUCAO. SÓ LEITURA do Gmail; escreve apenas as abas "Conferência" e
+ * "Conferência Amostra" da planilha do ano. Nenhum texto de e-mail é gravado.
+ *
+ * Duas famílias de prova:
+ *   A) RECONTAGEM (máquina contra máquina): refaz a busca no Gmail SEM teto e compara com as abas —
+ *      `levantamentoConferirEnvios`, `levantamentoConferirDevolucoes`, `levantamentoConferirRespostas`.
+ *      Responde: faltou algum envio/devolução/resposta? o teto de leitura (1.500 / 1.000 conversas) cortou algo?
+ *   B) AMOSTRA (humano contra máquina): `levantamentoGerarAmostras` sorteia casos (sempre os mesmos, por id),
+ *      com o link do Gmail; VOCÊ abre, lê e preenche a coluna "Sua conferência". `levantamentoResumoAmostras`
+ *      calcula a taxa de acerto por classe. Responde: a classe orçamento/recusa/dúvida e a causa da devolução
+ *      estão certas? as respostas "sem destinatário" são mesmo de quem não foi contatado?
+ *
+ * Ordem sugerida: A (3 funções) → B (gerar, você preenche, resumo). Todas aceitam o ano; sem argumento = ano atual.
+ */
+
+var LC_ABA = "Conferência";
+var LC_ABA_AMOSTRA = "Conferência Amostra";
+var LC_ORCAMENTO_MS = 4.5 * 60 * 1000;
+var LC_TETO_FIOS = 5000;
+
+/* ------------------------------------------------------------------ parte pura (testada) */
+
+function lcHash_(texto) {
+  var h = 5381;
+  var s = String(texto);
+  for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** Sorteio REPRODUZÍVEL (mesma amostra a cada rodada): ordena pelo hash da chave e pega os n primeiros. */
+function lcSortear_(itens, chaveDe, n) {
+  return itens.slice().sort(function (a, b) {
+    var d = lcHash_(chaveDe(a)) - lcHash_(chaveDe(b));
+    return d !== 0 ? d : (chaveDe(a) < chaveDe(b) ? -1 : 1);
+  }).slice(0, n);
+}
+
+/**
+ * Compara dois conjuntos de ids (o que o Gmail tem × o que a planilha tem).
+ * Devolve quem FALTA na planilha e quem SOBRA nela.
+ */
+function lcComparar_(idsGmail, idsPlanilha) {
+  var falta = [], sobra = [];
+  Object.keys(idsGmail).forEach(function (id) { if (!idsPlanilha[id]) falta.push(id); });
+  Object.keys(idsPlanilha).forEach(function (id) { if (!idsGmail[id]) sobra.push(id); });
+  return { falta: falta, sobra: sobra };
+}
+
+/**
+ * Taxa de acerto da amostra. linhas: [{ tipo, script, voce }]. Só conta quem foi conferido (voce preenchido).
+ * Devolve por tipo: conferidos, certos, taxa (0–1) e a lista das divergências "script → você".
+ */
+function lcAcerto_(linhas) {
+  var por = {};
+  linhas.forEach(function (l) {
+    var voce = String(l.voce == null ? "" : l.voce).trim().toLowerCase();
+    if (!voce) return;
+    var r = por[l.tipo] || (por[l.tipo] = { conferidos: 0, certos: 0, divergencias: {} });
+    r.conferidos++;
+    var script = String(l.script).trim().toLowerCase();
+    if (script === voce) r.certos++;
+    else { var k = script + " → " + voce; r.divergencias[k] = (r.divergencias[k] || 0) + 1; }
+  });
+  Object.keys(por).forEach(function (t) { por[t].taxa = por[t].conferidos ? por[t].certos / por[t].conferidos : 0; });
+  return por;
+}
+
+/* ------------------------------------------------------------------ registro dos testes */
+
+function lcRegistrar_(planilha, teste, resultado, detalhe) {
+  var aba = planilha.getSheetByName(LC_ABA);
+  if (!aba) {
+    aba = planilha.insertSheet(LC_ABA);
+    aba.getRange(1, 1, 1, 4).setValues([["Quando", "Teste", "Resultado", "Detalhe (só ids/números, sem texto de e-mail)"]]).setFontWeight("bold").setBackground("#e8eaed");
+    aba.setFrozenRows(1);
+  }
+  var quando = Utilities.formatDate(new Date(), planilha.getSpreadsheetTimeZone(), "dd/MM/yyyy HH:mm");
+  aba.getRange(aba.getLastRow() + 1, 1, 1, 4).setNumberFormat("@").setValues([[quando, teste, resultado, detalhe]]);
+  Logger.log(teste + " — " + resultado + " — " + detalhe);
+}
+
+function lcAnoPadrao_(ano) { return typeof ano === "number" ? ano : new Date().getFullYear(); }
+
+function lcAmostraIds_(ids) { return ids.slice(0, 25).join(", ") + (ids.length > 25 ? " … (+" + (ids.length - 25) + ")" : ""); }
+
+/* ------------------------------------------------------------------ A) recontagem */
+
+/** Todos os envios do ano no Gmail (sem teto de 1.500) × Lev_Envios. */
+function levantamentoConferirEnvios(ano) {
+  ano = lcAnoPadrao_(ano);
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var inicio = Date.now();
+  var planilha = lvPlanilha_(ano);
+  var gravados = lvIds_(planilha.getSheetByName(LV_ABA_ENVIOS));
+  var busca = lvBuscar_('in:sent subject:("Solicitação de Orçamento") ' + lvJanela_(ano), LC_TETO_FIOS);
+  var noGmail = {}, lidos = 0, semTempo = false;
+  for (var f = 0; f < busca.fios.length; f++) {
+    if (Date.now() - inicio > LC_ORCAMENTO_MS) { semTempo = true; break; }
+    var ms; try { ms = busca.fios[f].getMessages(); } catch (e) { continue; }
+    ms.forEach(function (m) {
+      if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return;
+      if (/^\s*(re|res|enc|fwd?)\s*:/i.test(m.getSubject())) return;
+      if (lvAno_(m.getDate()) !== ano) return;
+      noGmail[m.getId()] = 1;
+    });
+    lidos++;
+  }
+  var c = lcComparar_(noGmail, gravados);
+  lcRegistrar_(planilha, "Envios " + ano,
+    (semTempo ? "INCOMPLETO (tempo) " : "") + (c.falta.length === 0 && c.sobra.length === 0 && !semTempo ? "OK" : "DIVERGE"),
+    "Gmail: " + Object.keys(noGmail).length + " envios em " + lidos + "/" + busca.fios.length + " conversas | planilha: " + Object.keys(gravados).length +
+      " | FALTAM na planilha: " + c.falta.length + " [" + lcAmostraIds_(c.falta) + "] | SOBRAM na planilha: " + c.sobra.length +
+      " [" + lcAmostraIds_(c.sobra) + "] | teto de conversas atingido: " + (busca.truncado ? "SIM" : "não"));
+}
+
+/** Todas as devoluções do ano no Gmail (sem teto de 1.000) × Lev_Devolucoes. */
+function levantamentoConferirDevolucoes(ano) {
+  ano = lcAnoPadrao_(ano);
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var inicio = Date.now();
+  var planilha = lvPlanilha_(ano);
+  var gravadas = lvIds_(planilha.getSheetByName(LV_ABA_DEV));
+  var consulta = "in:anywhere after:" + ano + "/01/01 before:" + (ano + 1) + "/04/01" +
+    ' (from:(mailer-daemon OR postmaster) OR subject:("Delivery Status Notification" OR undeliverable OR "Mail delivery failed" OR "Returned mail" OR "não entregue" OR "falha na entrega"))';
+  var busca = lvBuscar_(consulta, LC_TETO_FIOS);
+  var noGmail = {}, lidos = 0, semTempo = false;
+  for (var f = 0; f < busca.fios.length; f++) {
+    if (Date.now() - inicio > LC_ORCAMENTO_MS) { semTempo = true; break; }
+    var ms; try { ms = busca.fios[f].getMessages(); } catch (e) { continue; }
+    ms.forEach(function (m) {
+      var rem = enderecos_(m.getFrom())[0] || "";
+      if (!REMETENTE_DEVOLUCAO.test(rem) && !/(delivery status|undeliver|mail delivery failed|returned mail|n[aã]o entregue|falha na entrega)/i.test(m.getSubject() || "")) return;
+      if (!lvDevolucaoDoAno_(m.getDate(), ano)) return;
+      noGmail[m.getId()] = 1;
+    });
+    lidos++;
+  }
+  var c = lcComparar_(noGmail, gravadas);
+  lcRegistrar_(planilha, "Devoluções " + ano,
+    (semTempo ? "INCOMPLETO (tempo) " : "") + (c.falta.length === 0 && c.sobra.length === 0 && !semTempo ? "OK" : "DIVERGE"),
+    "Gmail: " + Object.keys(noGmail).length + " devoluções em " + lidos + "/" + busca.fios.length + " conversas | planilha: " + Object.keys(gravadas).length +
+      " | FALTAM: " + c.falta.length + " [" + lcAmostraIds_(c.falta) + "] | SOBRAM: " + c.sobra.length + " [" + lcAmostraIds_(c.sobra) +
+      "] | conversas acima do teto de leitura do sincronizador (" + LV_MAX_DEVOLUCOES + "): " + (busca.fios.length > LV_MAX_DEVOLUCOES ? "SIM — o sincronizador pode ter cortado" : "não"));
+}
+
+/**
+ * Para cada fio de envio, as mensagens que NÃO são da caixa (respostas, devoluções no fio, automáticas) × Lev_Respostas.
+ * RETOMÁVEL: guarda o ponto em que parou; rode de novo até COMPLETO.
+ */
+function levantamentoConferirRespostas(ano) {
+  ano = lcAnoPadrao_(ano);
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var inicio = Date.now();
+  var props = PropertiesService.getScriptProperties();
+  var chave = "LC_RESP_" + ano;
+  var estado = JSON.parse(props.getProperty(chave) || '{"i":0,"checadas":0,"faltam":0,"ids":[]}');
+  var planilha = lvPlanilha_(ano);
+  var gravadas = lvIds_(planilha.getSheetByName(LV_ABA_RESP));
+  var porFio = {};
+  lvLer_(planilha.getSheetByName(LV_ABA_ENVIOS), 3).forEach(function (l) {
+    var fio = String(l[1]);
+    var d = new Date(l[2]);
+    if (!porFio[fio] || d < porFio[fio]) porFio[fio] = d;
+  });
+  var fios = Object.keys(porFio).sort();
+  for (; estado.i < fios.length; estado.i++) {
+    if (Date.now() - inicio > LC_ORCAMENTO_MS) break;
+    var ms; try { ms = GmailApp.getThreadById(fios[estado.i]).getMessages(); } catch (e) { continue; }
+    ms.forEach(function (m) {
+      var rem = enderecos_(m.getFrom())[0] || "";
+      if (rem === CAIXA_ESPERADA || m.getDate() < porFio[fios[estado.i]]) return;
+      estado.checadas++;
+      if (!gravadas[m.getId()]) { estado.faltam++; if (estado.ids.length < 25) estado.ids.push(m.getId()); }
+    });
+  }
+  var completo = estado.i >= fios.length;
+  props.setProperty(chave, JSON.stringify(estado));
+  if (completo) {
+    var sobra = Object.keys(gravadas).length - (estado.checadas - estado.faltam);
+    lcRegistrar_(planilha, "Respostas " + ano, estado.faltam === 0 && sobra === 0 ? "OK" : "DIVERGE",
+      "Mensagens de resposta no Gmail: " + estado.checadas + " | planilha: " + Object.keys(gravadas).length + " | FALTAM na planilha: " + estado.faltam +
+        " [" + estado.ids.join(", ") + "] | linhas da planilha sem mensagem correspondente nos fios: " + sobra);
+    props.deleteProperty(chave);
+  } else {
+    Logger.log("FALTA: verificados " + estado.i + "/" + fios.length + " fios. Rode levantamentoConferirRespostas de novo.");
+  }
+}
+
+/* ------------------------------------------------------------------ B) amostra humana */
+
+/**
+ * Cria "Conferência Amostra" com casos sorteados (mesmos a cada rodada). Preencha a coluna "Sua conferência":
+ *   - Classe da resposta: orcamento | recusa | duvida | outra
+ *   - Causa da devolução: endereco_inexistente | caixa_cheia | bloqueio | outro
+ *   - Sem destinatário: S se o remetente ERA alguém contatado neste envio (o script errou), N se não
+ */
+function levantamentoGerarAmostras(ano) {
+  ano = lcAnoPadrao_(ano);
+  var planilha = lvPlanilha_(ano);
+  var resp = lvLer_(planilha.getSheetByName(LV_ABA_RESP), 11).map(function (l) {
+    return { id: String(l[0]), tipo: String(l[4]), email: String(l[5]), ligacao: String(l[6]), pdfs: l[8], classe: String(l[9]) };
+  });
+  var dev = lvLer_(planilha.getSheetByName(LV_ABA_DEV), 7).map(function (l) {
+    return { id: String(l[0]), data: l[1], tipo: String(l[3]), categoria: String(l[4]), endereco: String(l[5]) };
+  });
+  var porId = function (x) { return x.id; };
+  var humanas = resp.filter(function (r) { return r.tipo === "humana"; });
+  var linhas = [];
+  [["orcamento", 10], ["recusa", 10], ["duvida", 5], ["outra", 5]].forEach(function (p) {
+    lcSortear_(humanas.filter(function (r) { return r.classe === p[0]; }), porId, p[1]).forEach(function (r) {
+      linhas.push(["Classe da resposta", r.id, lvLink_(r.id), r.classe, "", "PDFs anexos: " + r.pdfs]);
+    });
+  });
+  [["endereco_inexistente", 10], ["bloqueio", 5], ["caixa_cheia", 3], ["outro", 5]].forEach(function (p) {
+    lcSortear_(dev.filter(function (d) { return d.tipo === "falha" && d.categoria === p[0]; }), porId, p[1]).forEach(function (d) {
+      linhas.push(["Causa da devolução", d.id, lvLink_(d.id), d.categoria, "", "endereço: " + d.endereco]);
+    });
+  });
+  var meses = function (d, m) { var x = new Date(d); return x.getMonth() + 1 === m; };
+  lcSortear_(dev.filter(function (d) { return d.tipo === "falha" && d.categoria === "endereco_inexistente" && meses(d.data, 10); }), porId, 10).forEach(function (d) {
+    linhas.push(["Causa da devolução (outubro)", d.id, lvLink_(d.id), d.categoria, "", "pico de outubro; endereço: " + d.endereco]);
+  });
+  lcSortear_(humanas.filter(function (r) { return r.ligacao !== "email_exato" && r.ligacao !== "dominio"; }), porId, 15).forEach(function (r) {
+    linhas.push(["Sem destinatário", r.id, lvLink_(r.id), "sem ligação (" + r.ligacao + ")", "", "remetente: " + r.email]);
+  });
+
+  var aba = planilha.getSheetByName(LC_ABA_AMOSTRA);
+  if (aba) aba.clear(); else aba = planilha.insertSheet(LC_ABA_AMOSTRA);
+  var cab = ["Tipo", "Id", "Link do Gmail", "O script diz", "Sua conferência", "Observação"];
+  aba.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight("bold").setBackground("#fff2cc");
+  if (linhas.length) aba.getRange(2, 1, linhas.length, cab.length).setNumberFormat("@").setValues(linhas);
+  aba.setFrozenRows(1);
+  Logger.log("Amostra gerada: " + linhas.length + " casos em '" + LC_ABA_AMOSTRA + "'. Preencha a coluna E e rode levantamentoResumoAmostras.");
+}
+
+/** Lê a coluna "Sua conferência" e mostra a taxa de acerto por tipo, com as divergências. */
+function levantamentoResumoAmostras(ano) {
+  ano = lcAnoPadrao_(ano);
+  var planilha = lvPlanilha_(ano);
+  var aba = planilha.getSheetByName(LC_ABA_AMOSTRA);
+  if (!aba) { Logger.log("Rode levantamentoGerarAmostras primeiro."); return; }
+  var linhas = lvLer_(aba, 6).map(function (l) {
+    var script = String(l[3]);
+    // "Sem destinatário": o script diz "sem ligação"; o acerto é você responder N (não era destinatário).
+    if (String(l[0]) === "Sem destinatário") script = "n";
+    return { tipo: String(l[0]), script: script, voce: l[4] };
+  });
+  var r = lcAcerto_(linhas);
+  var total = linhas.length;
+  var partes = Object.keys(r).map(function (t) {
+    var x = r[t];
+    return t + ": " + x.certos + "/" + x.conferidos + " certos (" + Math.round(x.taxa * 100) + "%)" +
+      (Object.keys(x.divergencias).length ? " | divergências: " + JSON.stringify(x.divergencias) : "");
+  });
+  lcRegistrar_(planilha, "Amostra " + ano, partes.length ? "CONFERIDA" : "SEM RESPOSTAS", "Casos na amostra: " + total + " | " + (partes.join(" || ") || "preencha a coluna E"));
+}
+
+Conferência Levantamento
+/**
+ * PROVA REAL do Levantamento (Apps Script do projeto de `levantamento2026.gs` + `respostasCotacao.gs`).
+ * Cole NO MESMO projeto: reaproveita lvPlanilha_, lvBuscar_, lvJanela_, lvIds_, lvLer_, lvLink_, enderecos_,
+ * CAIXA_ESPERADA, REMETENTE_DEVOLUCAO. SÓ LEITURA do Gmail; escreve apenas as abas "Conferência" e
+ * "Conferência Amostra" da planilha do ano. Nenhum texto de e-mail é gravado.
+ *
+ * Duas famílias de prova:
+ *   A) RECONTAGEM (máquina contra máquina): refaz a busca no Gmail SEM teto e compara com as abas —
+ *      `levantamentoConferirEnvios`, `levantamentoConferirDevolucoes`, `levantamentoConferirRespostas`.
+ *      Responde: faltou algum envio/devolução/resposta? o teto de leitura (1.500 / 1.000 conversas) cortou algo?
+ *   B) AMOSTRA (humano contra máquina): `levantamentoGerarAmostras` sorteia casos (sempre os mesmos, por id),
+ *      com o link do Gmail; VOCÊ abre, lê e preenche a coluna "Sua conferência". `levantamentoResumoAmostras`
+ *      calcula a taxa de acerto por classe. Responde: a classe orçamento/recusa/dúvida e a causa da devolução
+ *      estão certas? as respostas "sem destinatário" são mesmo de quem não foi contatado?
+ *
+ * Ordem sugerida: A (3 funções) → B (gerar, você preenche, resumo). Todas aceitam o ano; sem argumento = ano atual.
+ */
+
+var LC_ABA = "Conferência";
+var LC_ABA_AMOSTRA = "Conferência Amostra";
+var LC_ORCAMENTO_MS = 4.5 * 60 * 1000;
+var LC_TETO_FIOS = 5000;
+
+/* ------------------------------------------------------------------ parte pura (testada) */
+
+function lcHash_(texto) {
+  var h = 5381;
+  var s = String(texto);
+  for (var i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h;
+}
+
+/** Sorteio REPRODUZÍVEL (mesma amostra a cada rodada): ordena pelo hash da chave e pega os n primeiros. */
+function lcSortear_(itens, chaveDe, n) {
+  return itens.slice().sort(function (a, b) {
+    var d = lcHash_(chaveDe(a)) - lcHash_(chaveDe(b));
+    return d !== 0 ? d : (chaveDe(a) < chaveDe(b) ? -1 : 1);
+  }).slice(0, n);
+}
+
+/**
+ * Compara dois conjuntos de ids (o que o Gmail tem × o que a planilha tem).
+ * Devolve quem FALTA na planilha e quem SOBRA nela.
+ */
+function lcComparar_(idsGmail, idsPlanilha) {
+  var falta = [], sobra = [];
+  Object.keys(idsGmail).forEach(function (id) { if (!idsPlanilha[id]) falta.push(id); });
+  Object.keys(idsPlanilha).forEach(function (id) { if (!idsGmail[id]) sobra.push(id); });
+  return { falta: falta, sobra: sobra };
+}
+
+/**
+ * Taxa de acerto da amostra. linhas: [{ tipo, script, voce }]. Só conta quem foi conferido (voce preenchido).
+ * Devolve por tipo: conferidos, certos, taxa (0–1) e a lista das divergências "script → você".
+ */
+function lcAcerto_(linhas) {
+  var por = {};
+  linhas.forEach(function (l) {
+    var voce = String(l.voce == null ? "" : l.voce).trim().toLowerCase();
+    if (!voce) return;
+    var r = por[l.tipo] || (por[l.tipo] = { conferidos: 0, certos: 0, divergencias: {} });
+    r.conferidos++;
+    var script = String(l.script).trim().toLowerCase();
+    if (script === voce) r.certos++;
+    else { var k = script + " → " + voce; r.divergencias[k] = (r.divergencias[k] || 0) + 1; }
+  });
+  Object.keys(por).forEach(function (t) { por[t].taxa = por[t].conferidos ? por[t].certos / por[t].conferidos : 0; });
+  return por;
+}
+
+/* ------------------------------------------------------------------ registro dos testes */
+
+function lcRegistrar_(planilha, teste, resultado, detalhe) {
+  var aba = planilha.getSheetByName(LC_ABA);
+  if (!aba) {
+    aba = planilha.insertSheet(LC_ABA);
+    aba.getRange(1, 1, 1, 4).setValues([["Quando", "Teste", "Resultado", "Detalhe (só ids/números, sem texto de e-mail)"]]).setFontWeight("bold").setBackground("#e8eaed");
+    aba.setFrozenRows(1);
+  }
+  var quando = Utilities.formatDate(new Date(), planilha.getSpreadsheetTimeZone(), "dd/MM/yyyy HH:mm");
+  aba.getRange(aba.getLastRow() + 1, 1, 1, 4).setNumberFormat("@").setValues([[quando, teste, resultado, detalhe]]);
+  Logger.log(teste + " — " + resultado + " — " + detalhe);
+}
+
+function lcAnoPadrao_(ano) { return typeof ano === "number" ? ano : new Date().getFullYear(); }
+
+function lcAmostraIds_(ids) { return ids.slice(0, 25).join(", ") + (ids.length > 25 ? " … (+" + (ids.length - 25) + ")" : ""); }
+
+/* ------------------------------------------------------------------ A) recontagem */
+
+/** Todos os envios do ano no Gmail (sem teto de 1.500) × Lev_Envios. */
+function levantamentoConferirEnvios(ano) {
+  ano = lcAnoPadrao_(ano);
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var inicio = Date.now();
+  var planilha = lvPlanilha_(ano);
+  var gravados = lvIds_(planilha.getSheetByName(LV_ABA_ENVIOS));
+  var busca = lvBuscar_('in:sent subject:("Solicitação de Orçamento") ' + lvJanela_(ano), LC_TETO_FIOS);
+  var noGmail = {}, lidos = 0, semTempo = false;
+  for (var f = 0; f < busca.fios.length; f++) {
+    if (Date.now() - inicio > LC_ORCAMENTO_MS) { semTempo = true; break; }
+    var ms; try { ms = busca.fios[f].getMessages(); } catch (e) { continue; }
+    ms.forEach(function (m) {
+      if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return;
+      if (/^\s*(re|res|enc|fwd?)\s*:/i.test(m.getSubject())) return;
+      if (lvAno_(m.getDate()) !== ano) return;
+      noGmail[m.getId()] = 1;
+    });
+    lidos++;
+  }
+  var c = lcComparar_(noGmail, gravados);
+  lcRegistrar_(planilha, "Envios " + ano,
+    (semTempo ? "INCOMPLETO (tempo) " : "") + (c.falta.length === 0 && c.sobra.length === 0 && !semTempo ? "OK" : "DIVERGE"),
+    "Gmail: " + Object.keys(noGmail).length + " envios em " + lidos + "/" + busca.fios.length + " conversas | planilha: " + Object.keys(gravados).length +
+      " | FALTAM na planilha: " + c.falta.length + " [" + lcAmostraIds_(c.falta) + "] | SOBRAM na planilha: " + c.sobra.length +
+      " [" + lcAmostraIds_(c.sobra) + "] | teto de conversas atingido: " + (busca.truncado ? "SIM" : "não"));
+}
+
+/** Todas as devoluções do ano no Gmail (sem teto de 1.000) × Lev_Devolucoes. */
+function levantamentoConferirDevolucoes(ano) {
+  ano = lcAnoPadrao_(ano);
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var inicio = Date.now();
+  var planilha = lvPlanilha_(ano);
+  var gravadas = lvIds_(planilha.getSheetByName(LV_ABA_DEV));
+  var consulta = "in:anywhere after:" + ano + "/01/01 before:" + (ano + 1) + "/04/01" +
+    ' (from:(mailer-daemon OR postmaster) OR subject:("Delivery Status Notification" OR undeliverable OR "Mail delivery failed" OR "Returned mail" OR "não entregue" OR "falha na entrega"))';
+  var busca = lvBuscar_(consulta, LC_TETO_FIOS);
+  var noGmail = {}, lidos = 0, semTempo = false;
+  for (var f = 0; f < busca.fios.length; f++) {
+    if (Date.now() - inicio > LC_ORCAMENTO_MS) { semTempo = true; break; }
+    var ms; try { ms = busca.fios[f].getMessages(); } catch (e) { continue; }
+    ms.forEach(function (m) {
+      var rem = enderecos_(m.getFrom())[0] || "";
+      if (!REMETENTE_DEVOLUCAO.test(rem) && !/(delivery status|undeliver|mail delivery failed|returned mail|n[aã]o entregue|falha na entrega)/i.test(m.getSubject() || "")) return;
+      if (!lvDevolucaoDoAno_(m.getDate(), ano)) return;
+      noGmail[m.getId()] = 1;
+    });
+    lidos++;
+  }
+  var c = lcComparar_(noGmail, gravadas);
+  lcRegistrar_(planilha, "Devoluções " + ano,
+    (semTempo ? "INCOMPLETO (tempo) " : "") + (c.falta.length === 0 && c.sobra.length === 0 && !semTempo ? "OK" : "DIVERGE"),
+    "Gmail: " + Object.keys(noGmail).length + " devoluções em " + lidos + "/" + busca.fios.length + " conversas | planilha: " + Object.keys(gravadas).length +
+      " | FALTAM: " + c.falta.length + " [" + lcAmostraIds_(c.falta) + "] | SOBRAM: " + c.sobra.length + " [" + lcAmostraIds_(c.sobra) +
+      "] | conversas acima do teto de leitura do sincronizador (" + LV_MAX_DEVOLUCOES + "): " + (busca.fios.length > LV_MAX_DEVOLUCOES ? "SIM — o sincronizador pode ter cortado" : "não"));
+}
+
+/**
+ * Para cada fio de envio, as mensagens que NÃO são da caixa (respostas, devoluções no fio, automáticas) × Lev_Respostas.
+ * RETOMÁVEL: guarda o ponto em que parou; rode de novo até COMPLETO.
+ */
+function levantamentoConferirRespostas(ano) {
+  ano = lcAnoPadrao_(ano);
+  if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_()); return; }
+  var inicio = Date.now();
+  var props = PropertiesService.getScriptProperties();
+  var chave = "LC_RESP_" + ano;
+  var estado = JSON.parse(props.getProperty(chave) || '{"i":0,"checadas":0,"faltam":0,"ids":[]}');
+  var planilha = lvPlanilha_(ano);
+  var gravadas = lvIds_(planilha.getSheetByName(LV_ABA_RESP));
+  var porFio = {};
+  lvLer_(planilha.getSheetByName(LV_ABA_ENVIOS), 3).forEach(function (l) {
+    var fio = String(l[1]);
+    var d = new Date(l[2]);
+    if (!porFio[fio] || d < porFio[fio]) porFio[fio] = d;
+  });
+  var fios = Object.keys(porFio).sort();
+  for (; estado.i < fios.length; estado.i++) {
+    if (Date.now() - inicio > LC_ORCAMENTO_MS) break;
+    var ms; try { ms = GmailApp.getThreadById(fios[estado.i]).getMessages(); } catch (e) { continue; }
+    ms.forEach(function (m) {
+      var rem = enderecos_(m.getFrom())[0] || "";
+      if (rem === CAIXA_ESPERADA || m.getDate() < porFio[fios[estado.i]]) return;
+      estado.checadas++;
+      if (!gravadas[m.getId()]) { estado.faltam++; if (estado.ids.length < 25) estado.ids.push(m.getId()); }
+    });
+  }
+  var completo = estado.i >= fios.length;
+  props.setProperty(chave, JSON.stringify(estado));
+  if (completo) {
+    var sobra = Object.keys(gravadas).length - (estado.checadas - estado.faltam);
+    lcRegistrar_(planilha, "Respostas " + ano, estado.faltam === 0 && sobra === 0 ? "OK" : "DIVERGE",
+      "Mensagens de resposta no Gmail: " + estado.checadas + " | planilha: " + Object.keys(gravadas).length + " | FALTAM na planilha: " + estado.faltam +
+        " [" + estado.ids.join(", ") + "] | linhas da planilha sem mensagem correspondente nos fios: " + sobra);
+    props.deleteProperty(chave);
+  } else {
+    Logger.log("FALTA: verificados " + estado.i + "/" + fios.length + " fios. Rode levantamentoConferirRespostas de novo.");
+  }
+}
+
+/* ------------------------------------------------------------------ B) amostra humana */
+
+/**
+ * Cria "Conferência Amostra" com casos sorteados (mesmos a cada rodada). Preencha a coluna "Sua conferência":
+ *   - Classe da resposta: orcamento | recusa | duvida | outra
+ *   - Causa da devolução: endereco_inexistente | caixa_cheia | bloqueio | outro
+ *   - Sem destinatário: S se o remetente ERA alguém contatado neste envio (o script errou), N se não
+ */
+function levantamentoGerarAmostras(ano) {
+  ano = lcAnoPadrao_(ano);
+  var planilha = lvPlanilha_(ano);
+  var resp = lvLer_(planilha.getSheetByName(LV_ABA_RESP), 11).map(function (l) {
+    return { id: String(l[0]), tipo: String(l[4]), email: String(l[5]), ligacao: String(l[6]), pdfs: l[8], classe: String(l[9]) };
+  });
+  var dev = lvLer_(planilha.getSheetByName(LV_ABA_DEV), 7).map(function (l) {
+    return { id: String(l[0]), data: l[1], tipo: String(l[3]), categoria: String(l[4]), endereco: String(l[5]) };
+  });
+  var porId = function (x) { return x.id; };
+  var humanas = resp.filter(function (r) { return r.tipo === "humana"; });
+  var linhas = [];
+  [["orcamento", 10], ["recusa", 10], ["duvida", 5], ["outra", 5]].forEach(function (p) {
+    lcSortear_(humanas.filter(function (r) { return r.classe === p[0]; }), porId, p[1]).forEach(function (r) {
+      linhas.push(["Classe da resposta", r.id, lvLink_(r.id), r.classe, "", "PDFs anexos: " + r.pdfs]);
+    });
+  });
+  [["endereco_inexistente", 10], ["bloqueio", 5], ["caixa_cheia", 3], ["outro", 5]].forEach(function (p) {
+    lcSortear_(dev.filter(function (d) { return d.tipo === "falha" && d.categoria === p[0]; }), porId, p[1]).forEach(function (d) {
+      linhas.push(["Causa da devolução", d.id, lvLink_(d.id), d.categoria, "", "endereço: " + d.endereco]);
+    });
+  });
+  var meses = function (d, m) { var x = new Date(d); return x.getMonth() + 1 === m; };
+  lcSortear_(dev.filter(function (d) { return d.tipo === "falha" && d.categoria === "endereco_inexistente" && meses(d.data, 10); }), porId, 10).forEach(function (d) {
+    linhas.push(["Causa da devolução (outubro)", d.id, lvLink_(d.id), d.categoria, "", "pico de outubro; endereço: " + d.endereco]);
+  });
+  lcSortear_(humanas.filter(function (r) { return r.ligacao !== "email_exato" && r.ligacao !== "dominio"; }), porId, 15).forEach(function (r) {
+    linhas.push(["Sem destinatário", r.id, lvLink_(r.id), "sem ligação (" + r.ligacao + ")", "", "remetente: " + r.email]);
+  });
+
+  var aba = planilha.getSheetByName(LC_ABA_AMOSTRA);
+  if (aba) aba.clear(); else aba = planilha.insertSheet(LC_ABA_AMOSTRA);
+  var cab = ["Tipo", "Id", "Link do Gmail", "O script diz", "Sua conferência", "Observação"];
+  aba.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight("bold").setBackground("#fff2cc");
+  if (linhas.length) aba.getRange(2, 1, linhas.length, cab.length).setNumberFormat("@").setValues(linhas);
+  aba.setFrozenRows(1);
+  Logger.log("Amostra gerada: " + linhas.length + " casos em '" + LC_ABA_AMOSTRA + "'. Preencha a coluna E e rode levantamentoResumoAmostras.");
+}
+
+/** Lê a coluna "Sua conferência" e mostra a taxa de acerto por tipo, com as divergências. */
+function levantamentoResumoAmostras(ano) {
+  ano = lcAnoPadrao_(ano);
+  var planilha = lvPlanilha_(ano);
+  var aba = planilha.getSheetByName(LC_ABA_AMOSTRA);
+  if (!aba) { Logger.log("Rode levantamentoGerarAmostras primeiro."); return; }
+  var linhas = lvLer_(aba, 6).map(function (l) {
+    var script = String(l[3]);
+    // "Sem destinatário": o script diz "sem ligação"; o acerto é você responder N (não era destinatário).
+    if (String(l[0]) === "Sem destinatário") script = "n";
+    return { tipo: String(l[0]), script: script, voce: l[4] };
+  });
+  var r = lcAcerto_(linhas);
+  var total = linhas.length;
+  var partes = Object.keys(r).map(function (t) {
+    var x = r[t];
+    return t + ": " + x.certos + "/" + x.conferidos + " certos (" + Math.round(x.taxa * 100) + "%)" +
+      (Object.keys(x.divergencias).length ? " | divergências: " + JSON.stringify(x.divergencias) : "");
+  });
+  lcRegistrar_(planilha, "Amostra " + ano, partes.length ? "CONFERIDA" : "SEM RESPOSTAS", "Casos na amostra: " + total + " | " + (partes.join(" || ") || "preencha a coluna E"));
+}
+
+Trechos exemplos
+/**
+ * M30.d — Ação `trechos` do app da web: devolve o trecho ANONIMIZADO de mensagens pedidas por id, para
+ * o sistema guardá-lo como EXEMPLO da IA (casos que a Divisão decidiu ou conferiu).
+ * Cole NO MESMO projeto de `respostasCotacao.gs` (reaproveita anonimizarParaIa_, contaCerta_,
+ * EXTENSOES_ORCAMENTO). SÓ LEITURA do Gmail: nada é enviado, movido, apagado nem gravado aqui.
+ *
+ * O que sai: o texto anonimizado (e-mail, telefone, CNPJ/CPF, link e valor em reais já trocados por
+ * marcadores) e a CONTAGEM de anexos. Nunca o endereço de quem escreveu, nunca o assunto, nunca o nome
+ * de anexo. O sistema ainda confere o texto de novo antes de guardar.
+ *
+ * Limites: até 30 ids por chamada; id fora do formato do Gmail é descartado; mensagem que não existe
+ * ou não pode ser lida é pulada (o sistema conta como "sem texto").
+ *
+ * Depois de colar: Implantar → Gerenciar implantações → editar → NOVA VERSÃO (o app da web serve a
+ * versão publicada, não a do editor).
+ */
+
+var TRECHOS_MAX_IDS = 30;
+var TRECHOS_LIMITE_CARACTERES = 600;
+
+/** Ids de mensagem do Gmail são hexadecimais curtos; qualquer outra coisa nunca chega ao GmailApp. */
+function trechosIdsValidos_(ids) {
+  var vistos = {};
+  var saida = [];
+  (Array.isArray(ids) ? ids : []).forEach(function (id) {
+    var s = String(id == null ? "" : id).trim();
+    if (!/^[0-9a-f]{8,32}$/i.test(s) || vistos[s]) return;
+    vistos[s] = true;
+    if (saida.length < TRECHOS_MAX_IDS) saida.push(s);
+  });
+  return saida;
+}
+
+/** Quantos anexos são PDF e quantos são de outro tipo (só a contagem). */
+function trechosContarAnexos_(nomes) {
+  var pdf = nomes.filter(function (n) { return EXTENSOES_ORCAMENTO.test(n); }).length;
+  return { anexosPdf: pdf, anexosOutros: nomes.length - pdf };
+}
+
+/** Uma mensagem → { id, trecho, anexosPdf, anexosOutros }, ou null se não puder ser lida. */
+function trechosDaMensagem_(id) {
+  var msg;
+  try { msg = GmailApp.getMessageById(id); } catch (err) { return null; }
+  if (!msg) return null;
+  var texto;
+  var nomes;
+  try {
+    texto = anonimizarParaIa_(msg.getPlainBody(), TRECHOS_LIMITE_CARACTERES);
+    nomes = msg.getAttachments({ includeInlineImages: false }).map(function (a) { return a.getName(); });
+  } catch (err) { return null; }
+  if (!texto) return null;
+  var c = trechosContarAnexos_(nomes);
+  return { id: id, trecho: texto, anexosPdf: c.anexosPdf, anexosOutros: c.anexosOutros };
+}
+
+/** Resposta da ação (o segredo e a conta já foram conferidos pelo doPost). */
+function trechosResponder_(corpo) {
+  var trechos = trechosIdsValidos_(corpo.ids).map(trechosDaMensagem_).filter(function (t) { return t !== null; });
+  return ContentService.createTextOutput(JSON.stringify({
+    diagnostico: { versao: "ia-5", acao: "trechos", pedidos: trechosIdsValidos_(corpo.ids).length, devolvidos: trechos.length },
+    trechos: trechos,
+  })).setMimeType(ContentService.MimeType.JSON);
+}
+
+
+

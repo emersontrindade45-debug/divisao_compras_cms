@@ -13,7 +13,7 @@ interface Destinatarios { emails: string[]; doCadastro: number; extras: number; 
 interface Campos { processo: string; processoEscrito: string; objeto: string; responderAte: string; finalidade: string; desvios: string[] }
 
 const NOMES = ["rpFinalidade_", "rpValidar_", "rpAssunto_", "rpCorpo_", "rpDestinatarios_", "rpLotes_", "rpIdsDoDrive_", "rpSituacao_", "rpTotalNoProcesso_",
-  "caCamposDoEnvio_", "caCodigoNegativa_"];
+  "caCamposDoEnvio_", "caCodigoNegativa_", "rpPreencherModelo_", "rpTextoDoHtml_", "rpImagensDoModelo_"];
 const rp = new Function(`${partePura("cotacoesAuto.gs")}\n${partePura("rascunhoPedido.gs")}\nreturn { ${NOMES.join(", ")} };`)() as {
   rpFinalidade_: (t: string) => string;
   rpValidar_: (p: Pedido, hoje: string) => Validado;
@@ -27,6 +27,9 @@ const rp = new Function(`${partePura("cotacoesAuto.gs")}\n${partePura("rascunhoP
   rpTotalNoProcesso_: (ja: Record<string, number>, emails: string[]) => number;
   caCamposDoEnvio_: (assunto: string, corpo: string) => Campos;
   caCodigoNegativa_: (t: string) => string | null;
+  rpPreencherModelo_: (html: string, valores: Record<string, string>) => { html: string; faltando: string[]; desconhecidos: string[] };
+  rpTextoDoHtml_: (html: string) => string;
+  rpImagensDoModelo_: (html: string, nomes: string[]) => Record<string, number> | null;
 };
 
 const HOJE = "2026-12-01";
@@ -43,7 +46,7 @@ describe("rpValidar_", () => {
     expect(rp.rpValidar_({ ...PEDIDO, processo: "0092/2026" }, HOJE)).toMatchObject({ erros: [], escrito: "0092/2026", chave: "92/2026" });
   });
   it.each([
-    ["ponto de milhar", { processo: "12.148/2025" }, /processo deve ser/],
+    ["ponto fora do milhar", { processo: "1.2148/2025" }, /processo deve ser/],
     ["sem ano", { processo: "92" }, /processo deve ser/],
     ["espaço", { processo: "92 / 2026" }, /processo deve ser/],
     ["objeto curto vazio", { objetoCurto: "  " }, /falta o objeto curto/],
@@ -73,13 +76,27 @@ describe("assunto e corpo do modelo novo", () => {
   const assunto = rp.rpAssunto_(PEDIDO, v), corpo = rp.rpCorpo_(PEDIDO, v);
 
   it("assunto no formato fixo", () => {
-    expect(assunto).toBe("Solicitação de Orçamento - Proc. 92/2026 - Material de limpeza - Responder até 08/12/2026");
+    expect(assunto).toBe("Solicitação de Orçamento Proc. 92/2026 - Material de limpeza / Entrega: 08/12/2026");
   });
 
   it("CONTRATO: o que o gerador escreve, o leitor do registro lê de volta SEM NENHUM desvio", () => {
     expect(rp.caCamposDoEnvio_(assunto, corpo)).toEqual({
       processo: "92/2026", processoEscrito: "92/2026", objeto: "Material de limpeza", responderAte: "2026-12-08", finalidade: "pesquisa_de_precos", desvios: [],
     });
+  });
+
+  it.each(["12.343/2026", "12343/2026"])("processo %s sai no assunto exatamente no padrão da Divisão, e os leitores leem 12343", (processo) => {
+    const p = { ...PEDIDO, processo, objetoCurto: "Etiquetas patrimoniais autoadesivas", responderAte: "19/01/2027" };
+    const vv = rp.rpValidar_(p, HOJE);
+    const a = rp.rpAssunto_(p, vv);
+    expect(a).toBe("Solicitação de Orçamento Proc. 12.343/2026 - Etiquetas patrimoniais autoadesivas / Entrega: 19/01/2027");
+    expect(rp.caCamposDoEnvio_(a, rp.rpCorpo_(p, vv))).toMatchObject({
+      processo: "12343/2026", objeto: "Etiquetas patrimoniais autoadesivas", responderAte: "2027-01-19", desvios: [],
+    });
+    const fonte = readFileSync(join(__dirname, "..", "respostasCotacao.gs"), "utf-8");
+    const antigos = ["numeroProcessoDoAssunto_", "numeroProcessoDoCorpo_"].map((n) => new RegExp(`function ${n}[\\s\\S]*?\\n}\\r?\\n`).exec(fonte)![0]).join("");
+    const ler = new Function(`${antigos}return [numeroProcessoDoAssunto_, numeroProcessoDoCorpo_];`)() as ((t: string) => string | null)[];
+    expect([ler[0](a), ler[1](rp.rpCorpo_(p, vv))]).toEqual(["12343", "12343"]);
   });
 
   it.each([["Compra direta", "compra_direta"], ["Outra", "outra"]])("finalidade %s também volta certa", (finalidade, lida) => {
@@ -180,5 +197,60 @@ describe("lotes, anexos e situação", () => {
     const grande: Destinatarios = { ...d, emails: Array.from({ length: 2001 }, (_, i) => `f${i}@x.com`) };
     expect(rp.rpSituacao_(grande, 6, 2, 2001, "x")).toMatch(/3\.000 destinatários externos por dia/);
     expect(rp.rpSituacao_(grande, 6, 2, 2001, "x")).not.toMatch(/SEM ANEXO|menos de 3/);
+  });
+});
+
+describe("rascunho-modelo formatado", () => {
+  const valores = { PROCESSO: "92/2026", OBJETO: "Café <torrado> & moído", OBJETO_CURTO: "Café", FINALIDADE: "Compra direta", PRAZO: "08/12/2026" };
+
+  it("preenche mantendo a formatação e escapando o valor digitado", () => {
+    const r = rp.rpPreencherModelo_('<div><b>PROCESSO Nº.: {{PROCESSO}}</b></div><p style="color:red">{{ objeto }} até {{PRAZO}}</p>', valores);
+    expect(r.html).toBe('<div><b>PROCESSO Nº.: 92/2026</b></div><p style="color:red">Café &lt;torrado&gt; &amp; moído até 08/12/2026</p>');
+    expect(r).toMatchObject({ faltando: [], desconhecidos: [] });
+  });
+  it("campo partido por marcação do Gmail é preenchido sem deixar tag solta", () => {
+    const r = rp.rpPreencherModelo_("{{<b>PRAZO</b>}} {{PROCESSO}} {{OBJETO}}", valores);
+    expect(r.html.startsWith("08/12/2026<b></b> 92/2026")).toBe(true);
+  });
+  it("aponta campo obrigatório ausente (dado antigo fixo no modelo) e campo desconhecido", () => {
+    const r = rp.rpPreencherModelo_("PROCESSO 11/2025 {{OBJETO}} {{VALOR}}", valores);
+    expect(r.faltando).toEqual(["PROCESSO", "PRAZO"]);
+    expect(r.desconhecidos).toEqual(["VALOR"]);
+  });
+  it("o texto do modelo preenchido é lido pelo registro sem desvio", () => {
+    const html = "<div>PROCESSO Nº.:&nbsp;{{PROCESSO}}</div><div><b>FINALIDADE:</b> {{FINALIDADE}}</div><div>RESPONDER ATÉ: {{PRAZO}}</div><br><div>OBJETO: {{OBJETO}}</div>";
+    const v = rp.rpValidar_({ ...PEDIDO, finalidade: "Compra direta" }, HOJE);
+    const texto = rp.rpTextoDoHtml_(rp.rpPreencherModelo_(html, valores).html);
+    expect(texto).toContain("PROCESSO Nº.: 92/2026\nFINALIDADE: Compra direta");
+    expect(rp.caCamposDoEnvio_(rp.rpAssunto_(PEDIDO, v), texto).desvios).toEqual([]);
+  });
+  it("imagens: casa pelo nome, depois pela ordem; sem imagem suficiente devolve null", () => {
+    const html = '<img src="cid:aa" alt="x"><img src="cid:bb" alt="logo.png"><img src="https://x/y.png">';
+    expect(rp.rpImagensDoModelo_(html, ["logo.png", "selo.png"])).toEqual({ aa: 1, bb: 0 });
+    expect(rp.rpImagensDoModelo_(html, ["logo.png"])).toBeNull();
+    expect(rp.rpImagensDoModelo_("<p>sem imagem</p>", [])).toEqual({});
+  });
+});
+
+describe("destinatários completos em envios grandes", () => {
+  const fonte = readFileSync(join(__dirname, "..", "respostasCotacao.gs"), "utf-8");
+  const trecho = (nome: string) => new RegExp(`(function|var) ${nome}[\\s\\S]*?\\r?\\n(}|(?=\\r?\\n))\\r?\\n`).exec(fonte)![0];
+  const f = new Function(["LIMITE_CAMPO_DESTINATARIOS", "enderecos_", "destinatariosDoBruto_", "destinatariosDoEnvio_"].map(trecho).join("") +
+    "return { destinatariosDoBruto_, destinatariosDoEnvio_ };")() as {
+    destinatariosDoBruto_: (b: string) => string[];
+    destinatariosDoEnvio_: (m: Record<string, () => string>) => string[];
+  };
+  const todos = Array.from({ length: 500 }, (_, i) => `fornecedor${i}@empresa-exemplo.com.br`);
+  const bruto = `From: compras@x.gov.br\r\nTo: compras@x.gov.br\r\nBcc: ${todos.join(",\r\n ")}\r\nSubject: x\r\n\r\nTo: no-corpo@x.com`;
+
+  it("lê o cabeçalho dobrado do original e ignora o corpo", () => {
+    expect(f.destinatariosDoBruto_(bruto)).toEqual(["compras@x.gov.br", ...todos]);
+  });
+  it("campo cortado perto de 10 mil caracteres: usa o original; campo curto: não o abre", () => {
+    const cortado = todos.join(", ").slice(0, 10000);
+    const grande = { getTo: () => "compras@x.gov.br", getCc: () => "", getBcc: () => cortado, getRawContent: () => bruto };
+    expect(f.destinatariosDoEnvio_(grande)).toHaveLength(501);
+    const curto = { getTo: () => "a@b.com", getCc: () => "", getBcc: () => "", getRawContent: (): string => { throw new Error("não deveria ler"); } };
+    expect(f.destinatariosDoEnvio_(curto)).toEqual(["a@b.com"]);
   });
 });

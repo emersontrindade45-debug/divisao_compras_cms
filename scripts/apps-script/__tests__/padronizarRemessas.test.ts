@@ -22,7 +22,7 @@ const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julh
 const { unificar, ordenar, agrupar } = new Function(
   "Utilities",
   "REM_MESES",
-  ["normalizar_", "ehIdEmail_", "processoPlausivel_", "acharCabecalho_", "montarData_", "lerData_", "chaveDoProcesso_", "extrairProcesso_", "agruparRemessasPorAno_"]
+  ["remNormalizar_", "ehIdEmail_", "processoPlausivel_", "acharCabecalho_", "montarData_", "lerData_", "chaveDoProcesso_", "extrairProcesso_", "agruparRemessasPorAno_"]
     .map((n) => trecho(base, n))
     .join("") +
     ["horaDaCelula_", "classificarLinhaRemessa_", "unificarRemessas_", "ordenarRemessasRecentesPrimeiro_"].map((n) => trecho(pad, n)).join("") +

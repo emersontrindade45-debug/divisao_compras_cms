@@ -50,8 +50,8 @@ var EXTENSOES_ORCAMENTO = /\.pdf$/i;
 
 /** Extrai "382" de "RE: Solicitação de Orçamento Proc. 382 - …" (Proc / Proc. / Processo). */
 function numeroProcessoDoAssunto_(assunto) {
-  var m = /\bproc(?:esso)?\.?\s*(?:n[ºo°.]?\s*)?(\d{1,6})/i.exec(assunto || "");
-  return m ? String(Number(m[1])) : null; // Number() tira zeros à esquerda
+  var m = /\bproc(?:esso)?\.?\s*(?:n[ºo°.]?\s*)?(\d{1,3}\.\d{3}(?!\d)|\d{1,6})/i.exec(assunto || "");
+  return m ? String(Number(m[1].replace(".", ""))) : null; // Number() tira zeros à esquerda
 }
 
 /**
@@ -64,12 +64,12 @@ function numeroProcessoDoAssunto_(assunto) {
  */
 function numeroProcessoDoCorpo_(corpo) {
   // "PROCESSO Nº.: 12141/2025" (modelo da Divisão): "Nº" + ponto + dois-pontos, nesta ordem.
-  var re = /\bproc(?:esso)?\.?\s*(?:administrativo\s*)?(?:n\.?[ºo°]?\.?\s*)?:?\s*(\d{1,6})(?:\s*\/\s*(\d{1,6}))?/gi;
+  var re = /\bproc(?:esso)?\.?\s*(?:administrativo\s*)?(?:n\.?[ºo°]?\.?\s*)?:?\s*(\d{1,3}\.\d{3}(?!\d)|\d{1,6})(?:\s*\/\s*(\d{1,6}))?/gi;
   var achados = {};
   var m;
   while ((m = re.exec(corpo || "")) !== null) {
     var numero = m[2] && /^(19|20)\d\d$/.test(m[1]) ? m[2] : m[1];
-    achados[String(Number(numero))] = 1;
+    achados[String(Number(numero.replace(".", "")))] = 1;
   }
   var chaves = Object.keys(achados);
   return chaves.length === 1 ? chaves[0] : null;
@@ -142,6 +142,33 @@ function enderecos_(campo) {
     .filter(function (x) { return x.indexOf("@") !== -1; });
 }
 
+/** Perto de 10 mil caracteres o Apps Script devolve a lista de destinatários CORTADA (medido em 2026-12-01). */
+var LIMITE_CAMPO_DESTINATARIOS = 9000;
+
+/** Endereços de To, Cc e Bcc lidos dos cabeçalhos da mensagem original (texto de getRawContent). */
+function destinatariosDoBruto_(bruto) {
+  var cabecalhos = String(bruto || "").split(/\r?\n\r?\n/)[0].replace(/\r?\n[ \t]+/g, " ");
+  var saida = [], vistos = {};
+  cabecalhos.split(/\r?\n/).forEach(function (linha) {
+    var campo = /^(to|cc|bcc):(.*)$/i.exec(linha);
+    if (!campo) return;
+    (campo[2].match(/[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).forEach(function (e) {
+      e = e.toLowerCase();
+      if (!vistos[e]) { vistos[e] = 1; saida.push(e); }
+    });
+  });
+  return saida;
+}
+
+/** Destinatários COMPLETOS de um envio: nas listas grandes, lê o original em vez dos campos cortados. */
+function destinatariosDoEnvio_(m) {
+  var campos = [m.getTo(), m.getCc(), m.getBcc()];
+  var lidos = enderecos_(campos.join(","));
+  if (!campos.some(function (c) { return String(c || "").length >= LIMITE_CAMPO_DESTINATARIOS; })) return lidos;
+  var doOriginal = destinatariosDoBruto_(m.getRawContent());
+  return doOriginal.length >= lidos.length ? doOriginal : lidos;
+}
+
 /**
  * Solicitações de orçamento ENVIADAS pela caixa nos últimos `dias` dias. Cada
  * envio pode ter vários fornecedores (Para, Cc e Cco); cada um vira uma cotação.
@@ -179,14 +206,14 @@ function buscarEnvios_(dias, desdeDias, fiosJaBuscados) {
     t.getMessages().forEach(function (m) {
       if (enderecos_(m.getFrom())[0] !== eu) return; // só o que a própria caixa enviou
       var assunto = m.getSubject();
-      if (/^\s*(re|res|enc|fwd?)\s*:/i.test(assunto)) return; // resposta/encaminhamento não é solicitação
+      if (/^\s*(re|res|enc|fwd?|lidas?|read)\s*:/i.test(assunto)) return; // resposta, encaminhamento ou recibo de leitura ("Lidas:") não é solicitação
       var prazoAssunto = prazoDoAssunto_(assunto);
       var corpoEnvio = m.getPlainBody();
       saida.push({
         id: m.getId(),
         fio: t.getId(),
         data: m.getDate().toISOString(),
-        destinatarios: enderecos_([m.getTo(), m.getCc(), m.getBcc()].join(",")),
+        destinatarios: destinatariosDoEnvio_(m),
         // Assunto primeiro (mais específico); o corpo cobre os envios sem número no assunto.
         processo: numeroProcessoDoAssunto_(assunto) || numeroProcessoDoCorpo_(corpoEnvio),
         prazo: prazoAssunto || prazoDoCorpo_(corpoEnvio),

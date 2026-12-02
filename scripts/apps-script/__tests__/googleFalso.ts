@@ -193,13 +193,15 @@ export class FioFalso {
   isInSpam(): boolean { return this.pasta === "spam"; }
 }
 
-export interface Rascunho { para: string; assunto: string; corpo: string; cco: string; anexos: number; nome: string }
+export interface Rascunho { para: string; assunto: string; corpo: string; cco: string; anexos: number; nome: string; html?: string; imagens?: string[] }
+export interface Modelo { assunto: string; html: string; imagens: string[] }
 
 export interface GoogleFalso {
   servicos: Record<string, unknown>;
   planilhas: Map<string, PlanilhaFalsa>;
   fios: FioFalso[];
   rascunhos: Rascunho[];
+  modelos: Modelo[];
   registros: string[];
   propriedades: Map<string, string>;
   gatilhos: { funcao: string; tipo: string }[];
@@ -212,6 +214,7 @@ export function criarGoogleFalso(conta: string): GoogleFalso {
   const planilhas = new Map<string, PlanilhaFalsa>();
   const fios: FioFalso[] = [];
   const rascunhos: Rascunho[] = [];
+  const modelos: Modelo[] = [];
   const registros: string[] = [];
   const propriedades = new Map<string, string>();
   const gatilhos: { funcao: string; tipo: string }[] = [];
@@ -257,8 +260,15 @@ export function criarGoogleFalso(conta: string): GoogleFalso {
         if (!f) throw new Error(`fio ${id} não existe`);
         return f;
       },
-      createDraft: (para: string, assunto: string, corpo: string, opcoes: { bcc?: string; attachments?: unknown[]; name?: string }) => {
-        rascunhos.push({ para, assunto, corpo, cco: opcoes?.bcc ?? "", anexos: opcoes?.attachments?.length ?? 0, nome: opcoes?.name ?? "" });
+      getDrafts: () => modelos.map((m) => ({
+        getMessage: () => ({
+          getSubject: () => m.assunto,
+          getBody: () => m.html,
+          getAttachments: () => m.imagens.map((n) => ({ getName: () => n, copyBlob: () => n })),
+        }),
+      })),
+      createDraft: (para: string, assunto: string, corpo: string, opcoes: { bcc?: string; attachments?: unknown[]; name?: string; htmlBody?: string; inlineImages?: Record<string, unknown> }) => {
+        rascunhos.push({ para, assunto, corpo, cco: opcoes?.bcc ?? "", anexos: opcoes?.attachments?.length ?? 0, nome: opcoes?.name ?? "", html: opcoes?.htmlBody, imagens: opcoes?.inlineImages ? Object.keys(opcoes.inlineImages) : undefined });
         return {};
       },
     },
@@ -299,7 +309,7 @@ export function criarGoogleFalso(conta: string): GoogleFalso {
     },
   };
 
-  return { servicos, planilhas, fios, rascunhos, registros, propriedades, gatilhos, novaPlanilha };
+  return { servicos, planilhas, fios, rascunhos, modelos, registros, propriedades, gatilhos, novaPlanilha };
 }
 
 const ARQUIVOS = ["respostasCotacao.gs", "levantamento2026.gs", "cotacoesAuto.gs", "rascunhoPedido.gs", "metricasCentral.gs"];

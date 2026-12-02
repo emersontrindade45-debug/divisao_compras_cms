@@ -63,6 +63,7 @@ var CA_ABA_PROCESSO = "Por processo";
 var CA_ABA_FORNECEDOR = "Por fornecedor";
 var CA_ABA_FORA = "Fora do cadastro";
 var CA_ABA_RESUMO = "Resumo";
+var CA_ABA_POR_MES = "Por mês"; // o dashboard da plataforma lê esta aba (colunas e nomes abaixo são o contrato)
 
 var CA_COL_ENVIOS = ["envioId", "fioId", "dataEnvio", "processo", "processoEscrito", "objeto", "finalidade", "responderAte", "nDestinatarios", "desvios", "link"];
 var CA_COL_DEST = ["envioId", "email", "dominio"];
@@ -79,6 +80,8 @@ var CA_COL_PROCESSO = ["Nº do Processo", "Objeto / Produto", "Finalidade", "Pri
 var CA_COL_FORNECEDOR = ["ID Fornecedor", "Fornecedor", "E-mail", "Consultas", "Orçamentos", "Negativas", "Dúvidas", "Outras respostas",
   "Aguardando", "Sem resposta", "Devolvido", "% resposta", "Score", "Última consulta", "Último processo", "E-mail inválido desde"];
 var CA_COL_FORA = ["E-mail", "Domínio", "Consultas", "Último processo", "Último desfecho", "Última consulta"];
+var CA_COL_POR_MES = ["Mês", "E-mails enviados", "Destinatários", "Orçamento", "Recusa", "Dúvida", "Só confirmou/outra", "Sem resposta",
+  "Endereço errado", "Devolvido (outro)", "% retorno útil"];
 
 // =====================================================================================================
 // PARTE PURA (sem Gmail/Planilha): é o que a suíte testa. Marcadores usados pelo teste — não remover.
@@ -188,7 +191,7 @@ function caObjetoDoAssunto_(assunto) {
     .replace(/^\s*solicita[cç][aã]o\s+de\s+or[cç]amento\s*[-–:|]?\s*/i, "")
     .replace(/^proc(?:esso)?\.?\s*(?:administrativo\s*)?(?:n\.?[ºo°]?\.?\s*)?:?\s*/i, "")
     .replace(/^(\d{1,3}\.\d{3}|\d{1,6})(\s*\/\s*(?:19|20)\d{2})?/, "")
-    .replace(/[-–|]?\s*(responder\s+at[eé]|entrega)\s*:?\s*\d{1,2}\/\d{1,2}\/\d{4}.*$/i, "")
+    .replace(/[-–|\/]?\s*(responder\s+at[eé]|entrega)\s*:?\s*\d{1,2}\/\d{1,2}\/\d{4}.*$/i, "")
     .replace(/^[\s\-–:|]+|[\s\-–:|]+$/g, "")
     .slice(0, 120);
 }
@@ -210,14 +213,13 @@ function caCamposDoEnvio_(assunto, corpo) {
     var doCorpo = caProcessosDoTexto_(c, true);
     if (doCorpo.length === 1) processo = doCorpo[0];
   }
-  if (processo && processo.pontoDeMilhar) desvios.push("ponto de milhar no número do processo");
   if (!processo) desvios.push("processo não identificado");
 
-  var prazo = caDataApos_(/responder\s+at[eé]\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i, a);
+  // Padrão da Divisão no assunto: "/ Entrega: DD/MM/AAAA" ("Responder até" também vale).
+  var prazo = caDataApos_(/(?:entrega|responder\s+at[eé])\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i, a);
   if (!prazo) {
-    desvios.push("sem \"Responder até DD/MM/AAAA\" no assunto");
-    prazo = caDataApos_(/entrega\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i, a) ||
-      caDataApos_(/responder\s+at[eé]\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i, c) ||
+    desvios.push("sem \"Entrega: DD/MM/AAAA\" no assunto");
+    prazo = caDataApos_(/responder\s+at[eé]\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i, c) ||
       caDataApos_(/(?:prazo|at[eé]|entrega)[^\d]{0,60}(\d{1,2})\/(\d{1,2})\/(\d{4})/i, c);
   }
 
@@ -568,6 +570,46 @@ function caAplicarEspelho_(linhas, col, porEndereco, hoje) {
   return mudancas;
 }
 
+/**
+ * Os mesmos números do Resumo, separados pelo ANO DO ENVIO do pedido (resposta que chega em janeiro conta no
+ * ano em que o pedido saiu). `foraDoCadastro`: e-mail → true quando não está na planilha de fornecedores.
+ * Devolve { anos: ["2026", …], por: { "2026": {…} } }.
+ */
+function caPorAno_(envios, pares, foraDoCadastro) {
+  var por = {};
+  function ano(a) {
+    return por[a] = por[a] || {
+      emails: 0, emailsNoPadrao: 0, pares: 0, enderecos: 0, fora: 0, desfechos: caContagem_(), motivos: {}, temas: {},
+      origens: { regra: 0, codigo: 0, flow: 0 }, dias: [], vistos: {}, medianaDiasOrcamento: "",
+    };
+  }
+  envios.forEach(function (e) {
+    var x = ano(caIsoDia_(e.data).slice(0, 4));
+    x.emails++;
+    if (e.noPadrao) x.emailsNoPadrao++;
+  });
+  pares.forEach(function (p) {
+    var x = ano(p.mes.slice(0, 4));
+    x.pares++;
+    x.desfechos[p.desfecho]++;
+    if (!x.vistos[p.email]) {
+      x.vistos[p.email] = 1;
+      x.enderecos++;
+      if (foraDoCadastro(p.email)) x.fora++;
+    }
+    if (p.rank > 0) x.origens[p.origem]++;
+    if (p.desfecho === "orcamento") x.dias.push(p.dias);
+    if (p.desfecho === "negativa") { var mo = p.detalhe || "nao_identificado"; x.motivos[mo] = (x.motivos[mo] || 0) + 1; }
+    if (p.desfecho === "duvida") { var te = p.detalhe || "nao_identificado"; x.temas[te] = (x.temas[te] || 0) + 1; }
+  });
+  Object.keys(por).forEach(function (a) {
+    var d = por[a].dias.slice().sort(function (m, n) { return m - n; });
+    var meio = Math.floor(d.length / 2);
+    por[a].medianaDiasOrcamento = !d.length ? "" : d.length % 2 ? d[meio] : (d[meio - 1] + d[meio]) / 2;
+  });
+  return { anos: Object.keys(por).sort(), por: por };
+}
+
 // =====================================================================================================
 // PURE-END
 // =====================================================================================================
@@ -695,10 +737,10 @@ function caEtapaEnvios_(planilha, inicio, relato, dias) {
     var linhasEnv = [], linhasDest = [];
     mensagens.forEach(function (m) {
       if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return; // só o que a própria caixa enviou
-      if (/^\s*(re|res|enc|fwd?)\s*:/i.test(m.getSubject())) return; // resposta/encaminhamento não é solicitação
+      if (/^\s*(re|res|enc|fwd?|lidas?|read)\s*:/i.test(m.getSubject())) return; // resposta, encaminhamento ou recibo de leitura ("Lidas:", enviado pela própria caixa ao abrir o e-mail) não é solicitação
       var data = m.getDate();
       if (data.getTime() < CA_CORTE_MS || gravados[m.getId()]) return; // antes do corte = histórico (etapa 1)
-      var dests = enderecos_([m.getTo(), m.getCc(), m.getBcc()].join(","))
+      var dests = destinatariosDoEnvio_(m)
         .filter(function (d, i, a) { return lvDominio_(d) !== CA_DOMINIO_PROPRIO && a.indexOf(d) === i; });
       if (dests.length === 0) return; // só destinatário interno: não é consulta a fornecedor
       var campos = caCamposDoEnvio_(m.getSubject(), m.getPlainBody());
@@ -840,6 +882,7 @@ function caCarregarEConsolidar_(planilha, hoje) {
   var flow = caLerFlow_(lvLer_(lvAba_(planilha, CA_ABA_FLOW, CA_COL_FLOW), CA_COL_FLOW.length));
   var r = caConsolidar_(envios, respostas, devolucoes, hoje, flow.porId);
   r.flowValidas = flow.validas;
+  r.envios = envios;
   r.linkDoEnvio = {};
   envios.forEach(function (e) { r.linkDoEnvio[e.id] = e.link; });
   return r;
@@ -876,61 +919,97 @@ function caEscreverDerivadas_(planilha, r, indices) {
   });
   caEscrever_(planilha, CA_ABA_FORNECEDOR, CA_COL_FORNECEDOR, fornecedores, { 12: CA_FMT_PCT, 14: CA_FMT_DIA, 15: "@", 16: CA_FMT_DIA });
   caEscrever_(planilha, CA_ABA_FORA, CA_COL_FORA, fora, { 4: "@", 6: CA_FMT_DIA });
+  // Por mês do PEDIDO, no formato que o dashboard lê. "Sem resposta" inclui quem ainda está dentro do prazo.
+  var porMes = r.porMes.map(function (m) {
+    var x = m.desfechos, util = x.orcamento + x.negativa + x.duvida;
+    return [m.mes, m.emails, m.pares, x.orcamento, x.negativa, x.duvida, x.outra, x.sem_resposta + x.aguardando, x.endereco_errado, x.devolvido_outro,
+      m.pares ? util / m.pares : 0];
+  });
+  caEscrever_(planilha, CA_ABA_POR_MES, CA_COL_POR_MES, porMes, { 1: "@", 11: "0.0%" });
 
-  caEscreverResumo_(planilha, r, fora.length);
+  caEscreverResumo_(planilha, r, fora.length, caPorAno_(r.envios, r.pares, function (email) { return !indices.porEmail[email]; }));
 }
 
-function caEscreverResumo_(planilha, r, nFora) {
-  var g = r.geral, d = g.desfechos, N = g.pares;
-  var p = function (n) { return N > 0 ? n / N : 0; };
-  var respondeu = d.orcamento + d.negativa + d.duvida + d.outra;
-  var linhas = [
-    ["COTAÇÕES POR E-MAIL — REGISTRO AUTOMÁTICO (pedidos enviados depois de 26/11/2026 12:42)", "", ""],
-    ["Atualizado em", Utilities.formatDate(new Date(), CA_FUSO, "dd/MM/yyyy HH:mm"), ""],
-    ["Classificação feita por regra do script, número 1–6 do fornecedor e IA (flow). Nenhuma foi conferida por pessoa.", "", ""],
-    ["", "", ""],
-    ["PRODUÇÃO", "Quantidade", "% das consultas"],
-    ["E-mails de solicitação enviados", g.emails, ""],
-    ["    dos quais no modelo novo, sem nenhum desvio", g.emailsNoPadrao, ""],
-    ["Consultas (e-mail enviado × fornecedor)", N, ""],
-    ["Endereços diferentes consultados", g.enderecos, ""],
-    ["    dos quais fora da planilha de fornecedores", nFora, ""],
-    ["", "", ""],
-    ["O QUE ACONTECEU COM CADA CONSULTA", "Quantidade", "% das consultas"],
-    ["Responderam", respondeu, p(respondeu)],
-    ["    enviaram orçamento", d.orcamento, p(d.orcamento)],
-    ["    negativa", d.negativa, p(d.negativa)],
-    ["    tiraram dúvida", d.duvida, p(d.duvida)],
-    ["    só confirmaram / outra", d.outra, p(d.outra)],
-    ["Aguardando (ainda dentro do prazo)", d.aguardando, p(d.aguardando)],
-    ["Sem resposta (prazo vencido)", d.sem_resposta, p(d.sem_resposta)],
-    ["E-mail devolvido: endereço não existe", d.endereco_errado, p(d.endereco_errado)],
-    ["E-mail devolvido: outro motivo (caixa cheia, bloqueio…)", d.devolvido_outro, p(d.devolvido_outro)],
-    ["Conferência: soma dos desfechos = consultas",
-      respondeu + d.aguardando + d.sem_resposta + d.endereco_errado + d.devolvido_outro === N ? "OK" : "DIVERGE", ""],
-    ["Dias até o orçamento (mediana)", g.medianaDiasOrcamento, ""],
-    ["", "", ""],
-    ["MOTIVO DAS NEGATIVAS", "Quantidade", ""],
-  ];
-  Object.keys(g.motivos).sort().forEach(function (m) { linhas.push(["    " + m, g.motivos[m], ""]); });
-  linhas.push(["", "", ""], ["TEMA DAS DÚVIDAS", "Quantidade", ""]);
-  Object.keys(g.temas).sort().forEach(function (t) { linhas.push(["    " + t, g.temas[t], ""]); });
-  linhas.push(
-    ["", "", ""],
-    ["BASTIDORES", "Quantidade", ""],
-    ["Consultas respondidas, classificadas pela regra do script", g.origens.regra, ""],
-    ["Consultas respondidas, classificadas pelo número 1–6 digitado pelo fornecedor", g.origens.codigo, ""],
-    ["Consultas respondidas, classificadas pelo flow (Gemini)", g.origens.flow, ""],
-    ["Mensagens de resposta de pessoas", g.respostasHumanas, ""],
-    ["    sem destinatário identificável (domínio compartilhado, gmail/hotmail…)", g.respostasSemDestinatario, ""],
-    ["Respostas automáticas", g.respostasAutomaticas, ""],
-    ["Respostas internas (da própria Câmara)", g.respostasInternas, ""],
-    ["Linhas do flow com código reconhecido", r.flowValidas, ""],
-    ["    das quais ligadas a uma resposta registrada (pelo ID do e-mail)", g.flowLigadas, ""],
-    ["Devoluções de endereço que não recebeu pedido depois do corte", g.devolucoesSemEnvio, ""],
-    ["", "", ""],
-    ["POR MÊS", "", ""],
-  );
+function caEscreverResumo_(planilha, r, nFora, anual) {
+  var g = r.geral, N = g.pares;
+  var colunas = 3 + anual.anos.length * 2; // rótulo, total, % total e, por ano, quantidade e %
+  var linhas = [], cabecalhos = [], linhasPct = {};
+  var vazias = function () { var v = []; for (var i = 1; i < colunas; i++) v.push(""); return v; };
+  function texto(rotulo, valor) {
+    var l = [rotulo].concat(vazias());
+    if (valor !== undefined) l[1] = valor;
+    linhas.push(l);
+  }
+  function titulo(rotulo, comPct) {
+    var l = [rotulo, "Total", comPct ? "% das consultas" : ""];
+    anual.anos.forEach(function (a) { l.push("Ano " + a, comPct ? "% " + a : ""); });
+    cabecalhos.push(linhas.length);
+    linhas.push(l);
+  }
+  // valor(x): número tirado do total ou de um ano; comPct: mostra a parte das consultas daquele recorte.
+  function linha(rotulo, total, valor, comPct) {
+    var pct = function (n, base) { return comPct ? (base > 0 ? n / base : 0) : ""; };
+    var l = [rotulo, total, pct(total, N)];
+    anual.anos.forEach(function (a) {
+      var v = valor(anual.por[a]);
+      l.push(v, pct(v, anual.por[a].pares));
+    });
+    if (comPct) linhasPct[linhas.length] = true;
+    linhas.push(l);
+  }
+  var respondeu = function (x) { return x.orcamento + x.negativa + x.duvida + x.outra; };
+  function desfecho(rotulo, nome) {
+    linha(rotulo, g.desfechos[nome], function (x) { return x.desfechos[nome]; }, true);
+  }
+
+  texto("COTAÇÕES POR E-MAIL — REGISTRO AUTOMÁTICO (pedidos de 2026 em diante)");
+  texto("Atualizado em", Utilities.formatDate(new Date(), CA_FUSO, "dd/MM/yyyy HH:mm"));
+  texto("Classificação feita por regra do script, número 1–6 do fornecedor e IA (flow). Nenhuma foi conferida por pessoa.");
+  texto("As colunas de cada ano contam pelo ano em que o PEDIDO foi enviado.");
+  texto("");
+  titulo("PRODUÇÃO", false);
+  linha("E-mails de solicitação enviados", g.emails, function (x) { return x.emails; });
+  linha("    dos quais no modelo novo, sem nenhum desvio", g.emailsNoPadrao, function (x) { return x.emailsNoPadrao; });
+  linha("Consultas (e-mail enviado × fornecedor)", N, function (x) { return x.pares; });
+  linha("Endereços diferentes consultados", g.enderecos, function (x) { return x.enderecos; });
+  linha("    dos quais fora da planilha de fornecedores", nFora, function (x) { return x.fora; });
+  texto("");
+  titulo("O QUE ACONTECEU COM CADA CONSULTA", true);
+  linha("Responderam", respondeu(g.desfechos), function (x) { return respondeu(x.desfechos); }, true);
+  desfecho("    enviaram orçamento", "orcamento");
+  desfecho("    negativa", "negativa");
+  desfecho("    tiraram dúvida", "duvida");
+  desfecho("    só confirmaram / outra", "outra");
+  desfecho("Aguardando (ainda dentro do prazo)", "aguardando");
+  desfecho("Sem resposta (prazo vencido)", "sem_resposta");
+  desfecho("E-mail devolvido: endereço não existe", "endereco_errado");
+  desfecho("E-mail devolvido: outro motivo (caixa cheia, bloqueio…)", "devolvido_outro");
+  var d = g.desfechos;
+  texto("Conferência: soma dos desfechos = consultas",
+    respondeu(d) + d.aguardando + d.sem_resposta + d.endereco_errado + d.devolvido_outro === N ? "OK" : "DIVERGE");
+  linha("Dias até o orçamento (mediana)", g.medianaDiasOrcamento, function (x) { return x.medianaDiasOrcamento; });
+  texto("");
+  titulo("MOTIVO DAS NEGATIVAS", false);
+  Object.keys(g.motivos).sort().forEach(function (m) { linha("    " + m, g.motivos[m], function (x) { return x.motivos[m] || 0; }); });
+  texto("");
+  titulo("TEMA DAS DÚVIDAS", false);
+  Object.keys(g.temas).sort().forEach(function (n) { linha("    " + n, g.temas[n], function (x) { return x.temas[n] || 0; }); });
+  texto("");
+  titulo("BASTIDORES", false);
+  linha("Consultas respondidas, classificadas pela regra do script", g.origens.regra, function (x) { return x.origens.regra; });
+  linha("Consultas respondidas, classificadas pelo número 1–6 digitado pelo fornecedor", g.origens.codigo, function (x) { return x.origens.codigo; });
+  linha("Consultas respondidas, classificadas pelo flow (Gemini)", g.origens.flow, function (x) { return x.origens.flow; });
+  texto("Abaixo: somente o total, sem separação por ano.");
+  texto("Mensagens de resposta de pessoas", g.respostasHumanas);
+  texto("    sem destinatário identificável (domínio compartilhado, gmail/hotmail…)", g.respostasSemDestinatario);
+  texto("Respostas automáticas", g.respostasAutomaticas);
+  texto("Respostas internas (da própria Câmara)", g.respostasInternas);
+  texto("Linhas do flow com código reconhecido", r.flowValidas);
+  texto("    das quais ligadas a uma resposta registrada (pelo ID do e-mail)", g.flowLigadas);
+  texto("Devoluções de endereço que não recebeu pedido registrado", g.devolucoesSemEnvio);
+  texto("");
+  cabecalhos.push(linhas.length);
+  texto("POR MÊS");
   var cab = ["Mês", "E-mails", "Consultas", "Orçamento", "Negativa", "Dúvida", "Outra", "Aguardando", "Sem resposta", "Devolvido (outro)", "Endereço errado"];
   var meses = r.porMes.map(function (m) {
     var x = m.desfechos;
@@ -939,10 +1018,11 @@ function caEscreverResumo_(planilha, r, nFora) {
 
   var aba = planilha.getSheetByName(CA_ABA_RESUMO) || planilha.insertSheet(CA_ABA_RESUMO, 0);
   aba.clear();
-  aba.getRange(1, 1, linhas.length, 3).setValues(linhas);
-  linhas.forEach(function (l, i) {
-    if (i === 0 || l[1] === "Quantidade" || l[0] === "POR MÊS") aba.getRange(i + 1, 1, 1, 3).setFontWeight("bold").setBackground("#e8eaed");
-    if (typeof l[2] === "number") aba.getRange(i + 1, 3).setNumberFormat("0.0%");
+  aba.getRange(1, 1, linhas.length, colunas).setValues(linhas);
+  aba.getRange(1, 1, 1, 3).setFontWeight("bold").setBackground("#e8eaed");
+  cabecalhos.forEach(function (i) { aba.getRange(i + 1, 1, 1, colunas).setFontWeight("bold").setBackground("#e8eaed"); });
+  Object.keys(linhasPct).forEach(function (i) {
+    for (var c = 3; c <= colunas; c += 2) aba.getRange(Number(i) + 1, c).setNumberFormat("0.0%");
   });
   var topo = linhas.length + 1;
   aba.getRange(topo, 1, 1, cab.length).setValues([cab]).setFontWeight("bold");

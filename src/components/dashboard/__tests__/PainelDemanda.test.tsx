@@ -87,7 +87,7 @@ describe("PainelDemandaDivisao: estados", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent("Não foi possível carregar a demanda");
     expect(screen.getByRole("status")).toHaveTextContent("Remessas 2024");
-    expect(screen.queryByText(/Taxa de devolução/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/quantas são devolução/)).not.toBeInTheDocument();
   });
 
   it("reserva pelo CSV: avisa que não há comparativo e que a leitura é pelo link público", () => {
@@ -107,7 +107,7 @@ describe("PainelDemandaDivisao: estados", () => {
   it("filtro sem nenhuma remessa: frase explicativa, não painel de zeros", () => {
     render(<PainelDemandaDivisao resultado={ok({ categoria: "outros" })} />);
     expect(screen.getByText(/Nenhuma remessa em 2026 para Outros/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Taxa de devolução/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /quantas são devolução/ })).not.toBeInTheDocument();
   });
 
   it("rodapé: data da última remessa, origem da leitura e linhas ignoradas/repetidas", () => {
@@ -127,19 +127,19 @@ describe("PainelDemandaDivisao: indicadores", () => {
   it("mostra os 4 indicadores com o valor e a nota que os explica", () => {
     render(<PainelDemandaDivisao resultado={ok()} />);
     // 2026 até 24/11: 9+5+2+1 = 17 remessas; devoluções = 6 (110/2026) + 2 (5/2026) = 8
-    const taxa = kpi(/Taxa de devolução/);
+    const taxa = kpi(/quantas são devolução/);
     expect(taxa).toHaveTextContent("47,1%");
     expect(taxa).toHaveTextContent("8 devoluções em 17 remessas");
-    const devolvidos = kpi(/Processos devolvidos/);
+    const devolvidos = kpi(/Processos que voltaram para nós/);
     expect(devolvidos).toHaveTextContent("2 de 4");
-    expect(kpi(/Passagens por processo/)).toHaveTextContent("4,3");
-    expect(kpi(/Intervalo mediano/)).toHaveTextContent(/dias/);
+    expect(kpi(/Quantas vezes cada processo passa/)).toHaveTextContent("4,3");
+    expect(kpi(/Tempo entre uma passagem/)).toHaveTextContent(/dias/);
   });
 
   it("compara com o MESMO período do ano anterior e diz isso", () => {
     render(<PainelDemandaDivisao resultado={ok()} />);
     // 2025 até 24/11: 7 remessas, 2 devoluções = 28,6% ; 2026 = 47,1% → +18,5 p.p. (alta de devolução = ruim)
-    const taxa = kpi(/Taxa de devolução/);
+    const taxa = kpi(/quantas são devolução/);
     expect(taxa).toHaveTextContent("+18,5 p.p.");
     expect(taxa).toHaveTextContent("vs. 2025 no mesmo período");
     expect(within(taxa).getByText("+18,5 p.p.")).toHaveClass("text-danger");
@@ -148,12 +148,12 @@ describe("PainelDemandaDivisao: indicadores", () => {
   it("queda de devolução aparece em verde", () => {
     render(<PainelDemandaDivisao resultado={ok({ ano: 2025 })} />);
     // 2025 inteiro (fechado) contra 2024 (sem dados): sem comparativo
-    expect(kpi(/Taxa de devolução/)).toHaveTextContent("sem comparativo");
+    expect(kpi(/quantas são devolução/)).toHaveTextContent("sem comparativo");
   });
 
   it("clicar no indicador abre a lista dos processos que o explicam, e clicar no processo abre o detalhe", async () => {
     render(<PainelDemandaDivisao resultado={ok()} />);
-    fireEvent.click(kpi(/Taxa de devolução/));
+    fireEvent.click(kpi(/quantas são devolução/));
     const lista = await screen.findByRole("dialog");
     expect(within(lista).getByText("Onde estão as 8 devoluções")).toBeInTheDocument();
     // o que mais devolveu vem primeiro
@@ -177,7 +177,7 @@ describe("PainelDemandaDivisao: indicadores", () => {
 
   it("processo que não está cadastrado diz isso, sem link", async () => {
     render(<PainelDemandaDivisao resultado={ok()} />);
-    fireEvent.click(kpi(/Processos devolvidos/));
+    fireEvent.click(kpi(/Processos que voltaram para nós/));
     const lista = await screen.findByRole("dialog");
     fireEvent.click(within(lista).getByRole("button", { name: /Aquisição de Bens Nº 5\/2026/ }));
     expect(await screen.findByText(/ainda não está cadastrado no sistema/)).toBeInTheDocument();

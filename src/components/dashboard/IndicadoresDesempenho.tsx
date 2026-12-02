@@ -1,4 +1,4 @@
-import { Ban, CheckCircle2, HelpCircle, Clock, FileX, Landmark, Layers, Mail, MailX, Timer } from "lucide-react";
+import { Ban, HelpCircle, Mail, MailX, Timer } from "lucide-react";
 import { MetricCard } from "@/components/common/MetricCard";
 import {
   textoCobertura,
@@ -7,11 +7,8 @@ import {
 } from "@/lib/domain/indicadores/desempenho";
 import type { CamadaDesempenho, ParIndicador } from "@/lib/indicadores/desempenho";
 
-const PROCESSOS = { singular: "processo", plural: "processos" };
 const COTACOES = { singular: "cotação", plural: "cotações" };
-const PROPOSTAS = { singular: "proposta", plural: "propostas" };
 const RESPOSTAS = { singular: "resposta", plural: "respostas" };
-const ITENS = { singular: "item", plural: "itens" };
 
 function valor(ind: Indicador, sufixo: string): string {
   return ind.valor === null ? "—" : `${ind.valor.toLocaleString("pt-BR")}${sufixo}`;
@@ -27,82 +24,51 @@ function delta(par: ParIndicador, sentido: "menor_melhor" | "maior_melhor", sufi
   };
 }
 
-/** Os seis indicadores do PRD (M30.b), cada um com cobertura e comparação. */
+/**
+ * Indicadores de resposta dos fornecedores. Os quatro que liam do banco da plataforma (tempo até a 1ª
+ * referência, fonte pública, tempo até a série mínima, preços até a suficiência) saíram do painel por
+ * decisão do usuário (2026-12-02): o painel lê só a planilha de métricas.
+ */
 export function IndicadoresDesempenho({ dados }: { dados: CamadaDesempenho }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <MetricCard
-        label="Tempo até a 1ª referência"
-        value={valor(dados.tempoPrimeiraReferencia.atual, " dias")}
-        delta={delta(dados.tempoPrimeiraReferencia, "menor_melhor", "d")}
-        hint={`mediana · ${textoCobertura(dados.tempoPrimeiraReferencia.atual, PROCESSOS, "sem data confiável")}`}
-        icon={Clock}
-      />
-      <MetricCard
-        label="Processos com fonte pública"
-        value={valor(dados.fontePublica.atual, "%")}
-        delta={delta(dados.fontePublica, "maior_melhor", " p.p.")}
-        hint={textoCobertura(dados.fontePublica.atual, PROCESSOS, "ainda sem preço")}
-        icon={Landmark}
-      />
-      <MetricCard
-        label="Dúvidas"
+        label="Fornecedores que responderam com uma dúvida"
         value={valor(dados.duvidas.atual, "%")}
         delta={delta(dados.duvidas, "maior_melhor", " p.p.")}
-        hint={`${dados.contagem.duvidas} de ${dados.contagem.consultadas} consultas · pediram esclarecimento`}
+        hint={`${dados.contagem.duvidas} de ${dados.contagem.consultadas} consultas · quiseram entender melhor o pedido`}
         icon={HelpCircle}
         href="/cotacoes"
       />
       <MetricCard
-        label="Orçamentos entregues"
+        label="Fornecedores que mandaram orçamento"
         value={valor(dados.orcamentos.atual, "%")}
         delta={delta(dados.orcamentos, "maior_melhor", " p.p.")}
-        hint={`${dados.contagem.orcamentos} de ${dados.contagem.consultadas} consultas · ${dados.contagem.aConfirmar} fornecedor(es) com resposta a confirmar`}
+        hint={`${dados.contagem.orcamentos} de ${dados.contagem.consultadas} consultas · ${dados.contagem.aConfirmar} fornecedor(es) com resposta ainda a confirmar`}
         icon={Mail}
         href="/cotacoes"
       />
       <MetricCard
-        label="Recusas"
+        label="Fornecedores que disseram não"
         value={valor(dados.recusas.atual, "%")}
         delta={delta(dados.recusas, "menor_melhor", " p.p.")}
-        hint={`${dados.contagem.recusas} de ${dados.contagem.consultadas} consultas · e-mails devolvidos fora da conta`}
+        hint={`${dados.contagem.recusas} de ${dados.contagem.consultadas} consultas · recusaram por não vender, não poder agora ou outro motivo`}
         icon={Ban}
         href="/cotacoes"
       />
       <MetricCard
-        label="Tempo de resposta do fornecedor"
+        label="Em quanto tempo o fornecedor responde"
         value={valor(dados.tempoResposta.atual, " dias")}
         delta={delta(dados.tempoResposta, "menor_melhor", "d")}
-        hint={`mediana · ${textoCobertura(dados.tempoResposta.atual, RESPOSTAS)}`}
+        hint={`Do envio do pedido até a resposta (mediana). ${textoCobertura(dados.tempoResposta.atual, RESPOSTAS)}`}
         icon={Timer}
       />
       <MetricCard
-        label="E-mails que voltaram"
+        label="E-mails que não chegaram ao fornecedor"
         value={valor(dados.emailsInvalidos.atual, "%")}
         delta={delta(dados.emailsInvalidos, "menor_melhor", " p.p.")}
         hint={textoCobertura(dados.emailsInvalidos.atual, COTACOES)}
         icon={MailX}
-      />
-      <MetricCard
-        label="Tempo até a série mínima"
-        value={valor(dados.tempoSerieMinima.atual, " dias")}
-        delta={delta(dados.tempoSerieMinima, "menor_melhor", "d")}
-        hint={`mediana · ${textoCobertura(dados.tempoSerieMinima.atual, PROCESSOS, "sem data confiável")}`}
-        icon={CheckCircle2}
-      />
-      <MetricCard
-        label="Propostas invalidadas"
-        value={valor(dados.propostasInvalidas.atual, "%")}
-        delta={delta(dados.propostasInvalidas, "menor_melhor", " p.p.")}
-        hint={textoCobertura(dados.propostasInvalidas.atual, PROPOSTAS)}
-        icon={FileX}
-      />
-      <MetricCard
-        label="Preços pesquisados até a suficiência"
-        value={valor(dados.fontesAteSuficiencia.atual, "")}
-        delta={delta(dados.fontesAteSuficiencia, "menor_melhor", "")}
-        hint={`média por item · ${textoCobertura(dados.fontesAteSuficiencia.atual, ITENS, "ainda sem 3 preços")}`}
-        icon={Layers}
       />
     </div>
   );

@@ -95,25 +95,42 @@ describe("centralAtualizar de ponta a ponta", () => {
     expect(valor("E-mails enviados", "geral")).toBe(2);
     expect(valor("Destinatários (envios)", "para + cc + cco")).toBe(5);
     expect(valor("Destinatários diferentes de fora da Câmara", "para + cc + cco")).toBe(4);
-    expect(valor("Orçamentos recebidos", "e-mails de fora")).toBe(1);
-    expect(valor("Motivo da negativa", "não trabalha com o objeto")).toBe(1);
     expect(valor("E-mails não entregues", "endereço não existe")).toBe(1);
     expect(valor("E-mails não entregues", "todos os motivos")).toBe(1);
-    expect(valor("Fornecedor consultado por processo", "respondeu: proposta ou orçamento")).toBe(1);
-    expect(valor("Fornecedor consultado por processo", "não entregue")).toBe(1);
+    // O desfecho dos pedidos tem UMA fonte (a base do registro): não existe mais aqui.
+    for (const m of ["Orçamentos recebidos", "Negativas", "Dúvidas", "Motivo da negativa", "Tema da dúvida", "Fornecedor consultado por processo"]) {
+      expect(central().aba("Metricas_Novas").celulas.map((l) => l[0])).not.toContain(m);
+    }
     expect(valor("E-mails de licitação", "aviso de abertura")).toBe(1);
+  });
+
+  it("pedido, resposta e devolução ANTES do corte no registro não entram na conta (já estão no histórico)", () => {
+    projeto.centralAtualizar();
+    const outrosAntes = valor("Outros", "e-mails de fora");
+    const antes = new Date("2026-03-10T13:00:00Z");
+    central().aba("Base_Envios").celulas.push(["h1", "fh", antes, "1/2026", "1/2026", "Antigo", "", "", 1, "", ""]);
+    central().aba("Base_Destinatarios").celulas.push(["h1", "z@velho.com.br", "velho.com.br"]);
+    central().aba("Base_Respostas").celulas.push(["h2", "fh", "h1", antes, "humana", "z@velho.com.br", "email_exato", "z@velho.com.br", 0, "outra", "", ""]);
+    central().aba("Base_Devolucoes").celulas.push(["h3", antes, "caixa", "falha", "endereco_inexistente", "a@alfa.com.br", "fx"]);
+    projeto.centralAtualizar();
+    expect(valor("Outros", "e-mails de fora")).toBe(outrosAntes);
+    expect(central().aba("Auto_Rodadas").linhas().map((l) => String(l[0]))).not.toContain("1/2026");
   });
 
   it("junta o histórico importado sem alterá-lo; rodar de novo não duplica", () => {
     const hist = central().insertSheet("Hist_Metricas");
-    hist.celulas = [COL, ["Orçamentos recebidos", "e-mails de fora", 2026, 385, "e-mails", "x", "IA", "y"]];
+    hist.celulas = [COL, ["E-mails enviados", "geral", 2026, 876, "e-mails", "x", "Takeout", "y"],
+      ["Orçamentos recebidos", "e-mails de fora", 2026, 385, "e-mails", "x", "IA", "y"]];
     projeto.centralAtualizar();
     projeto.centralAtualizar();
     const painel = central().aba("Painel").celulas;
     const cab = painel.find((l) => l[0] === "métrica")!;
-    const orc = painel.find((l) => l[0] === "Orçamentos recebidos" && l[1] === "e-mails de fora")!;
-    expect(orc[cab.indexOf("2026 total")]).toBe(386);
-    expect(hist.celulas).toHaveLength(2);
+    const env = painel.find((l) => l[0] === "E-mails enviados" && l[1] === "geral")!;
+    expect(env[cab.indexOf("2026 total")]).toBe(878);
+    // aposentada: some do Painel, mas a aba Hist_ não é tocada
+    expect(painel.map((l) => l[0])).not.toContain("Orçamentos recebidos");
+    expect(String(painel[3][0])).toMatch(/NÃO estão aqui/);
+    expect(hist.celulas).toHaveLength(3);
     expect(central().aba("Base_Enviados").linhas()).toHaveLength(2);
     expect(central().aba("Base_Licitacoes").celulas[1][4]).toBe("11/2026");
   });
@@ -136,7 +153,7 @@ describe("recortes com os mesmos cabeçalhos das abas Hist_", () => {
     projeto.centralAtualizar();
     expect(cab("Auto_Mensal")).toEqual(["métrica", "recorte", "ano", "mês", "valor", "unidade"]);
     const v = (m: string, r: string) => central().aba("Auto_Mensal").celulas.find((l) => l[0] === m && l[1] === r)?.slice(2, 5);
-    expect(v("Orçamentos recebidos", "e-mails de fora")).toEqual([2026, 12, 1]);
+    expect(v("Orçamentos recebidos", "e-mails de fora")).toBeUndefined();
     expect(v("Retornos (devoluções)", "além das 3 obrigatórias por ciclo")).toEqual([2026, 12, 2]);
     expect(v("Rodadas de envio", "pedidos de orçamento com processo")).toEqual([2026, 12, 1]);
     expect(aba("Auto_Mensal").map((l) => l[0])).not.toContain("Fornecedor consultado por processo");
@@ -152,7 +169,7 @@ describe("recortes com os mesmos cabeçalhos das abas Hist_", () => {
 
   it("classificações por processo e endereços com falha ligados ao pedido", () => {
     projeto.centralAtualizar();
-    expect(aba("Auto_Classif_Processo")).toContainEqual(["92/2026", "2026", "Motivo da negativa", "não trabalha com o objeto", "1"]);
+    expect(aba("Auto_Classif_Processo").map((l) => l[2])).not.toContain("Motivo da negativa");
     expect(aba("Auto_Classif_Processo")).toContainEqual(["5/2026", "2026", "Classe do e-mail de licitação", "aviso de abertura", "1"]);
     const falha = aba("Auto_Enderecos_Falha");
     expect(falha).toHaveLength(1);

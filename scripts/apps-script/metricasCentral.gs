@@ -269,6 +269,19 @@ function mcMetricasLicitacoes_(s, itens) {
   });
 }
 
+/**
+ * Métricas de DESFECHO DOS PEDIDOS: a base do registro (Consultas, Por processo, Por fornecedor, Resumo, Por mês)
+ * é a única fonte delas, com o mesmo critério do começo ao fim. Não aparecem mais no Painel nem nos recortes Auto_,
+ * senão o mesmo número existiria em duas versões. As abas Hist_ continuam como arquivo do Takeout.
+ */
+var MC_APOSENTADAS = ["Orçamentos recebidos", "Negativas", "Dúvidas", "Motivo da negativa", "Tema da dúvida",
+  "Fornecedor consultado por processo", "Fornecedores que não responderam a algum processo", "Fornecedores consultados que NUNCA responderam"];
+
+/** Tira as linhas das métricas aposentadas; `coluna` é onde está o nome da métrica. */
+function mcSemAposentadas_(linhas, coluna) {
+  return (linhas || []).filter(function (l) { return MC_APOSENTADAS.indexOf(l[coluna || 0]) === -1; });
+}
+
 /** Só estas podem ser SOMADAS entre histórico e automático; distintos, medianas e pares não. */
 var MC_SOMAVEIS = ["E-mails enviados", "Destinatários (envios)", "Entradas por remessa", "Retornos (devoluções)", "Orçamentos recebidos",
   "Negativas", "Dúvidas", "Confirmações de recebimento", "Propaganda", "Respostas automáticas", "Outros", "Motivo da negativa",
@@ -443,7 +456,7 @@ function mcColetarTudo_(planilha, inicio, relato, dias) {
   var janela = " newer_than:" + dias + "d";
   return mcColetar_(planilha, inicio, relato, MC_ABA_ENVIADOS, MC_COL_ENVIADOS, "in:sent" + janela, function (m) {
     if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return null;
-    var d = enderecos_([m.getTo(), m.getCc(), m.getBcc()].join(",")).filter(function (x, i, a) { return a.indexOf(x) === i; });
+    var d = destinatariosDoEnvio_(m).filter(function (x, i, a) { return a.indexOf(x) === i; });
     return [d.join(" ").slice(0, 49000)];
   }) && mcColetar_(planilha, inicio, relato, MC_ABA_FALHAS, MC_COL_FALHAS,
     "in:anywhere" + janela + ' (from:(mailer-daemon OR postmaster) OR subject:("Delivery Status Notification" OR undeliverable OR "não entregue" OR "falha na entrega"))',
@@ -502,6 +515,7 @@ function mcRecebidos_(planilha, relato) {
     var id = String(l[0]), tipo = String(l[4]);
     vistos[id] = 1;
     if (tipo !== "humana" && tipo !== "automatica") return;
+    if (new Date(l[3]).getTime() < CA_CORTE_MS) return; // antes do corte já está nas abas Hist_
     var f = flow[id] || null, classe = "automatica", detalhe = "";
     if (tipo === "humana") {
       var c = caClasseFinal_({ classeRegra: String(l[9]), codigo: String(l[10]) }, f);
@@ -553,9 +567,9 @@ function mcCalcular_(planilha, relato) {
   });
   var pedidos = lvLer_(lvAba_(planilha, CA_ABA_ENVIOS, CA_COL_ENVIOS), CA_COL_ENVIOS.length).map(function (l) {
     return { id: String(l[0]), data: new Date(l[2]), processo: String(l[3]), objeto: String(l[5]), link: String(l[10]), destinatarios: dests[l[0]] || [] };
-  });
+  }).filter(function (p) { return p.data.getTime() >= CA_CORTE_MS; }); // o registro tem 2026 inteiro; o passado é das abas Hist_
   var falhos = {};
-  lvLer_(lvAba_(planilha, CA_ABA_DEV, CA_COL_DEV), 6).forEach(function (l) { if (String(l[3]) === "falha" && l[5]) falhos[String(l[5])] = 1; });
+  lvLer_(lvAba_(planilha, CA_ABA_DEV, CA_COL_DEV), 6).forEach(function (l) { if (String(l[3]) === "falha" && l[5] && new Date(l[1]).getTime() >= CA_CORTE_MS) falhos[String(l[5])] = 1; });
   var falhas = lvLer_(lvAba_(planilha, MC_ABA_FALHAS, MC_COL_FALHAS), MC_COL_FALHAS.length).map(function (l) {
     return { data: new Date(l[1]), motivo: String(l[2]), enderecos: String(l[3]).split(" ").filter(function (x) { return x; }), assunto: String(l[4]), link: lvLink_(String(l[0])) };
   });
@@ -591,11 +605,11 @@ function mcCalcular_(planilha, relato) {
 }
 
 function mcEscreverRecortes_(planilha, r) {
-  caEscrever_(planilha, "Auto_Mensal", MC_COL_MENSAL, r.mensais, { 2: "@" });
+  caEscrever_(planilha, "Auto_Mensal", MC_COL_MENSAL, mcSemAposentadas_(r.mensais), { 2: "@" });
   caEscrever_(planilha, "Auto_Rodadas", MC_COL_RODADAS, r.rodadas.map(function (g) {
     return [g.processo, caDataDoDia_(g.dia), Number(g.dia.slice(0, 4)), Number(g.dia.slice(5, 7)), g.numero, g.emails, g.destinatarios, g.envios, g.objeto, g.link];
   }), { 1: "@", 2: CA_FMT_DIA, 9: "@" });
-  caEscrever_(planilha, "Auto_Classif_Processo", MC_COL_CLASSIF, r.classif, { 1: "@" });
+  caEscrever_(planilha, "Auto_Classif_Processo", MC_COL_CLASSIF, mcSemAposentadas_(r.classif, 2), { 1: "@" });
   caEscrever_(planilha, "Auto_Enderecos_Falha", MC_COL_ENDERECOS, r.enderecos.map(function (e) {
     var dia = caIsoDia_(e.data);
     return [e.endereco, e.motivo, e.definitivo, e.data, Number(dia.slice(0, 4)), Number(dia.slice(5, 7)), e.processo, e.assunto, "", e.link, e.linkOriginal];
@@ -614,6 +628,8 @@ function mcHistorico_(planilha, relato) {
 }
 
 function mcEscrever_(planilha, historico, novas) {
+  historico = historico && mcSemAposentadas_(historico);
+  novas = mcSemAposentadas_(novas);
   var anoCorte = Number(caIsoDia_(new Date(CA_CORTE_MS)).slice(0, 4));
   caEscrever_(planilha, MC_ABA_METRICAS, MC_COL_METRICAS, novas, { 2: "@" });
   var painel = mcPainel_(historico || [], novas, anoCorte);
@@ -621,7 +637,8 @@ function mcEscrever_(planilha, historico, novas) {
   aba.clear();
   var topo = [["PAINEL CENTRAL — atualizado em " + Utilities.formatDate(new Date(), CA_FUSO, "dd/MM/yyyy HH:mm")],
     [historico ? "Histórico: análise do Takeout, conferida só por IA e aceita pelo usuário. Automático: regra do script e IA, sem conferência por pessoa." : "ATENÇÃO: histórico não importado — os números abaixo são só do período automático."],
-    ["O automático vê as respostas aos pedidos e o que o flow classificar; o histórico viu a caixa inteira. Compare com cuidado."]]
+    ["O automático vê as respostas aos pedidos e o que o flow classificar; o histórico viu a caixa inteira. Compare com cuidado."],
+    ["Orçamentos, negativas, dúvidas e fornecedores por processo NÃO estão aqui: têm uma só fonte, as abas Resumo, Por mês, Consultas, Por processo e Por fornecedor."]]
     .concat(mcInsights_(historico || [], novas, anoCorte).map(function (f) { return ["• " + f]; }));
   aba.getRange(1, 1, topo.length, 1).setValues(topo);
   aba.getRange(1, 1, 1, 1).setFontWeight("bold");

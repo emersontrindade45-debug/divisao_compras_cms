@@ -148,14 +148,14 @@ export function PainelDemandaInterativo({
   }[] = [
     {
       id: "devolucoes",
-      rotulo: "Taxa de devolução",
+      rotulo: "De cada 100 remessas, quantas são devolução",
       valor: pct(atual.taxaDevolucao),
       variacao: variacaoEmPp(atual.taxaDevolucao, anterior?.taxaDevolucao ?? null, true),
-      nota: `${atual.devolucoes} devoluções em ${atual.remessas} remessas (passagens além da 3ª)`,
+      nota: `${atual.devolucoes} devoluções em ${atual.remessas} remessas (passagens além da 3ª, que contam como volta do processo)`,
     },
     {
       id: "devolvidos",
-      rotulo: "Processos devolvidos",
+      rotulo: "Processos que voltaram para nós",
       valor: `${atual.processosDevolvidos} de ${atual.processos}`,
       variacao: variacaoEmPp(
         atual.pctProcessosDevolvidos,
@@ -166,14 +166,14 @@ export function PainelDemandaInterativo({
     },
     {
       id: "passagens",
-      rotulo: "Passagens por processo",
+      rotulo: "Quantas vezes cada processo passa por aqui",
       valor: numeroCurto(atual.mediaPassagens),
       variacao: variacaoEmNumero(atual.mediaPassagens, anterior?.mediaPassagens ?? null, true),
-      nota: `média · pior caso: ${atual.maxPassagens} passagens`,
+      nota: `em média; o que mais voltou passou ${atual.maxPassagens} vezes`,
     },
     {
       id: "intervalo",
-      rotulo: "Intervalo mediano entre passagens",
+      rotulo: "Tempo entre uma passagem e outra",
       valor:
         atual.intervaloMedianoDias === null
           ? "—"
@@ -187,7 +187,7 @@ export function PainelDemandaInterativo({
               true,
               " dias",
             ),
-      nota: "mediana em dias corridos; no mesmo dia vale 0",
+      nota: "metade das voltas acontece em até esse prazo, em dias corridos; no mesmo dia conta 0",
     },
   ];
 

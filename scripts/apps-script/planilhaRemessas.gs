@@ -25,6 +25,13 @@
  */
 
 const REM_ETIQUETA = "remessas";
+/** Planilha das remessas. Usada quando o script NÃO está vinculado a ela (projeto avulso, gatilho sem planilha),
+ *  caso em que getActiveSpreadsheet() devolve null. Vinculado: continua valendo a planilha ativa. */
+const REM_PLANILHA_ID = "1MM6cq_OGUwwpzgzUT1eyG03O65rm-2GHK8kn8km9WcI";
+
+function remPlanilha_() {
+  return SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(REM_PLANILHA_ID);
+}
 /** Nome ANTIGO da aba única. Depois de `separarRemessasPorAno` ela vira "Remessas <ano>" (mesmo gid). */
 const REM_ABA_DADOS = "Remessas Extraídas";
 /** Cada ano tem a sua aba de dados: "Remessas 2024", "Remessas 2025", "Remessas 2026"… */
@@ -86,7 +93,7 @@ function removerGatilhoHorario() {
 
 /** Mostra no registro quantas linhas são válidas e quantas a aba tem fora do padrão. Não altera nada. */
 function diagnosticoRemessas() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = remPlanilha_();
   const abas = remAbasDeDados_(ss);
   if (abas.length === 0) throw new Error("Nenhuma aba 'Remessas <ano>' encontrada. Rode separarRemessasPorAno.");
   const partes = [];
@@ -138,7 +145,7 @@ function agruparRemessasPorAno_(linhas) {
 /* ------------------------------------------------------------------ extração do Gmail */
 
 function extrairRemessas_(somenteRecentes) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = remPlanilha_();
   const tz = ss.getSpreadsheetTimeZone();
   const abas = remAbasDeDados_(ss);
   if (abas.length === 0 && ss.getSheetByName(REM_ABA_DADOS)) {
@@ -237,7 +244,7 @@ function extrairProcesso_(corpo) {
 
 /* ------------------------------------------------------------------ leitura da aba (pura: recebe os valores) */
 
-function normalizar_(t) {
+function remNormalizar_(t) {
   return String(t == null ? "" : t).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
@@ -247,12 +254,12 @@ function ehIdEmail_(s) {
 
 function processoPlausivel_(s) {
   return !!s && s.length <= 250 && s.indexOf("\n") === -1 && s.indexOf("@") === -1 &&
-    !ehIdEmail_(s) && normalizar_(s) !== "nao identificado";
+    !ehIdEmail_(s) && remNormalizar_(s) !== "nao identificado";
 }
 
 function acharCabecalho_(valores) {
   for (let i = 0; i < Math.min(valores.length, 20); i++) {
-    const n = valores[i].map(normalizar_);
+    const n = valores[i].map(remNormalizar_);
     const iData = n.indexOf("data");
     const iProc = n.findIndex(function (c) { return c.indexOf("processo") !== -1; });
     if (iData !== -1 && iProc !== -1) {
@@ -290,7 +297,7 @@ function lerData_(v, tz) {
 /** "Aquisição de Bens Nº 210/2025 - volume 1" → "210/2025"; sem número, o rótulo normalizado. */
 function chaveDoProcesso_(rotulo) {
   const m = /n[ºo°]\.?\s*(\d+)\s*\/\s*(\d{4})/i.exec(rotulo);
-  return m ? Number(m[1]) + "/" + m[2] : normalizar_(rotulo);
+  return m ? Number(m[1]) + "/" + m[2] : remNormalizar_(rotulo);
 }
 
 /**
@@ -395,7 +402,7 @@ function calcularPainel_(remessas, ano) {
 /* ------------------------------------------------------------------ painel executivo */
 
 function gerarDashboardExecutivoCompleto() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = remPlanilha_();
   const tz = ss.getSpreadsheetTimeZone();
   const abas = remAbasDeDados_(ss);
   if (abas.length === 0) {

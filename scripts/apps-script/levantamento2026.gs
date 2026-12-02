@@ -386,10 +386,10 @@ function lvEtapaEnvios_(planilha, inicio, relato, ano, dias) {
     if (!mensagens) continue;
     mensagens.forEach(function (m) {
       if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return; // só o que a própria caixa enviou
-      if (/^\s*(re|res|enc|fwd?)\s*:/i.test(m.getSubject())) return; // resposta/encaminhamento não é solicitação
+      if (/^\s*(re|res|enc|fwd?|lidas?|read)\s*:/i.test(m.getSubject())) return; // resposta, encaminhamento ou recibo de leitura não é solicitação
       var data = m.getDate();
       if (lvAno_(data) !== ano || gravados[m.getId()]) return;
-      var dests = enderecos_([m.getTo(), m.getCc(), m.getBcc()].join(","));
+      var dests = destinatariosDoEnvio_(m);
       var processo = numeroProcessoDoAssunto_(m.getSubject()) || numeroProcessoDoCorpo_(m.getPlainBody()) || "";
       linhasEnv.push([m.getId(), fio.getId(), data, lvMes_(data), processo, dests.length, lvLink_(m.getId())]);
       dests.forEach(function (d) { linhasDest.push([m.getId(), d, lvDominio_(d)]); });
