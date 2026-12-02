@@ -27,7 +27,7 @@
 const REM_ETIQUETA = "remessas";
 /** Planilha das remessas. Usada quando o script NÃO está vinculado a ela (projeto avulso, gatilho sem planilha),
  *  caso em que getActiveSpreadsheet() devolve null. Vinculado: continua valendo a planilha ativa. */
-const REM_PLANILHA_ID = "1MM6cq_OGUwwpzgzUT1eyG03O65rm-2GHK8kn8km9WcI";
+const REM_PLANILHA_ID = "1NBsLSfKaOYNNnfvEUJ_vzpyhTuncUQpzGBNsyrgxStI";
 
 function remPlanilha_() {
   return SpreadsheetApp.getActiveSpreadsheet() || SpreadsheetApp.openById(REM_PLANILHA_ID);
