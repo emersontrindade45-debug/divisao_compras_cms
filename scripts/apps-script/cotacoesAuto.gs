@@ -623,7 +623,7 @@ function caPlanilha_() {
   var planilha;
   if (id) planilha = SpreadsheetApp.openById(id);
   else {
-    planilha = SpreadsheetApp.create("Cotações por e-mail — métricas (a partir de 27/11/2026)");
+    planilha = SpreadsheetApp.create("Compras — Base de Dados");
     planilha.setSpreadsheetTimeZone(CA_FUSO);
     planilha.setSpreadsheetLocale("pt_BR");
     props.setProperty(CA_PROP_METRICAS, planilha.getId());
