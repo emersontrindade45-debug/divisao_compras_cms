@@ -7,8 +7,8 @@ import { partePura } from "./googleFalso";
  * Parte pura de rascunhoPedido.gs, carregada do arquivo REAL junto com a de cotacoesAuto.gs (de que ela
  * depende, como no projeto do Apps Script).
  */
-interface Pedido { processo: string; objetoCurto: string; objetoCompleto: string; finalidade: string; responderAte: string }
-interface Validado { erros: string[]; escrito: string; chave: string; prazo: string; finalidade: string }
+interface Pedido { processo: string; objetoCurto: string; objetoCompleto: string; finalidade: string; responderAte: string; diasUteis?: string; para?: string; cc?: string; cco?: string }
+interface Validado { erros: string[]; escrito: string; chave: string; prazo: string; diasUteis: number; finalidade: string }
 interface Destinatarios { emails: string[]; doCadastro: number; extras: number; jaConsultados: number; invalidos: number; proprios: number }
 interface Campos { processo: string; processoEscrito: string; objeto: string; responderAte: string; finalidade: string; desvios: string[] }
 
@@ -40,7 +40,7 @@ const PEDIDO: Pedido = {
 
 describe("rpValidar_", () => {
   it("pedido completo passa e sai com a chave e o prazo prontos", () => {
-    expect(rp.rpValidar_(PEDIDO, HOJE)).toEqual({ erros: [], escrito: "92/2026", chave: "92/2026", prazo: "2026-12-08", finalidade: "Pesquisa de preços (estimativa)" });
+    expect(rp.rpValidar_(PEDIDO, HOJE)).toEqual({ erros: [], escrito: "92/2026", chave: "92/2026", prazo: "2026-12-08", diasUteis: 5, finalidade: "Pesquisa de preços (estimativa)" });
   });
   it("zeros à esquerda ficam como foram escritos, mas a chave é a mesma", () => {
     expect(rp.rpValidar_({ ...PEDIDO, processo: "0092/2026" }, HOJE)).toMatchObject({ erros: [], escrito: "0092/2026", chave: "92/2026" });
@@ -60,9 +60,18 @@ describe("rpValidar_", () => {
     ["prazo hoje", { responderAte: "01/12/2026" }, /depois de hoje/],
     ["prazo no passado", { responderAte: "20/11/2026" }, /depois de hoje/],
     ["prazo distante", { responderAte: "01/12/2027" }, /120 dias/],
+    ["sem prazo nenhum", { responderAte: "" }, /prazo \(dias úteis\)/],
+    ["os dois prazos", { diasUteis: "5" }, /só um/],
+    ["zero dias", { responderAte: "", diasUteis: "0" }, /1 a 80/],
+    ["dias em texto", { responderAte: "", diasUteis: "cinco" }, /1 a 80/],
+    ["texto solto no CC", { cc: "a@b.com; fulano" }, /coluna CC$/],
   ])("recusa: %s", (_n, troca, erro) => {
     const v = rp.rpValidar_({ ...PEDIDO, ...troca }, HOJE);
     expect(v.erros.join(" | ")).toMatch(erro);
+  });
+  it("dias úteis pulam o fim de semana", () => {
+    // 01/12/2026 é terça: 4 dias úteis caem na segunda, 07/12.
+    expect(rp.rpValidar_({ ...PEDIDO, responderAte: "", diasUteis: "4" }, HOJE)).toMatchObject({ erros: [], prazo: "2026-12-07", diasUteis: 4 });
   });
   it("finalidade aceita caixa diferente e devolve o texto exato da lista", () => {
     expect(rp.rpFinalidade_("compra direta")).toBe("Compra direta");

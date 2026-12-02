@@ -270,12 +270,11 @@ function mcMetricasLicitacoes_(s, itens) {
 }
 
 /**
- * Métricas de DESFECHO DOS PEDIDOS: a base do registro (Consultas, Por processo, Por fornecedor, Resumo, Por mês)
- * é a única fonte delas, com o mesmo critério do começo ao fim. Não aparecem mais no Painel nem nos recortes Auto_,
- * senão o mesmo número existiria em duas versões. As abas Hist_ continuam como arquivo do Takeout.
+ * Métricas POR FORNECEDOR CONSULTADO: a base do registro (Consultas, Por processo, Por fornecedor) é a única fonte
+ * delas. Não aparecem no Painel nem nos recortes Auto_. Orçamentos, negativas, dúvidas e seus motivos/temas FICAM
+ * no Painel (decisão do usuário, 2026-12-02): histórico até o corte + automático depois, contados por E-MAIL.
  */
-var MC_APOSENTADAS = ["Orçamentos recebidos", "Negativas", "Dúvidas", "Motivo da negativa", "Tema da dúvida",
-  "Fornecedor consultado por processo", "Fornecedores que não responderam a algum processo", "Fornecedores consultados que NUNCA responderam"];
+var MC_APOSENTADAS = ["Fornecedor consultado por processo", "Fornecedores que não responderam a algum processo", "Fornecedores consultados que NUNCA responderam"];
 
 /** Tira as linhas das métricas aposentadas; `coluna` é onde está o nome da métrica. */
 function mcSemAposentadas_(linhas, coluna) {
@@ -504,12 +503,21 @@ function mcRemessas_(relato) {
   return entradas;
 }
 
+/** "dezembro 1, 2026 at 8 AM BRT" (formato que o flow grava) → Date ao meio-dia de Brasília; senão null. */
+function mcDataPorExtenso_(valor) {
+  var m = /^\s*(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)[a-zç.]*\s+(\d{1,2}),\s*(\d{4})/i.exec(String(valor));
+  if (!m) return null;
+  var mes = "jan fev mar abr mai jun jul ago set out nov dez".split(" ").indexOf(m[1].toLowerCase());
+  return new Date(Date.UTC(+m[3], mes, +m[2], 15));
+}
+
 /** Um registro por e-mail de fora: respostas aos pedidos (com a regra) + o que só o flow viu. */
 function mcRecebidos_(planilha, relato) {
   var processoDoEnvio = {};
   lvLer_(lvAba_(planilha, CA_ABA_ENVIOS, CA_COL_ENVIOS), CA_COL_ENVIOS.length).forEach(function (l) { processoDoEnvio[String(l[0])] = String(l[3]); });
   var flowLinhas = lvLer_(lvAba_(planilha, CA_ABA_FLOW, CA_COL_FLOW), CA_COL_FLOW.length);
   var flow = caLerFlow_(flowLinhas).porId;
+  var motivos = typeof caLerMotivos_ === "function" ? caLerMotivos_(planilha) : {};
   var vistos = {}, saida = [];
   lvLer_(lvAba_(planilha, CA_ABA_RESP, CA_COL_RESP), CA_COL_RESP.length).forEach(function (l) {
     var id = String(l[0]), tipo = String(l[4]);
@@ -518,7 +526,8 @@ function mcRecebidos_(planilha, relato) {
     if (new Date(l[3]).getTime() < CA_CORTE_MS) return; // antes do corte já está nas abas Hist_
     var f = flow[id] || null, classe = "automatica", detalhe = "";
     if (tipo === "humana") {
-      var c = caClasseFinal_({ classeRegra: String(l[9]), codigo: String(l[10]) }, f);
+      var m = motivos[id];
+      var c = caClasseFinal_({ classeRegra: m ? m.classeRegra : String(l[9]), codigo: String(l[10]), motivoTexto: m ? m.motivo : "" }, f);
       classe = c.classe; detalhe = c.detalhe;
       if (classe === "outra") classe = f && (f.tipo === "confirmacao" || f.tipo === "propaganda" || f.tipo === "automatica") ? f.tipo : "outro";
     }
@@ -531,7 +540,7 @@ function mcRecebidos_(planilha, relato) {
     if (!lido || (id && vistos[id]) || !remetente || lvDominio_(remetente) === CA_DOMINIO_PROPRIO) return;
     if (id) vistos[id] = 1;
     var br = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(String(l[0]));
-    var data = l[0] instanceof Date ? l[0] : br ? new Date(Date.UTC(+br[3], br[2] - 1, +br[1], 15)) : new Date(l[0]);
+    var data = l[0] instanceof Date ? l[0] : br ? new Date(Date.UTC(+br[3], br[2] - 1, +br[1], 15)) : mcDataPorExtenso_(l[0]) || new Date(l[0]);
     if (isNaN(data.getTime())) { semData++; return; }
     if (data.getTime() < CA_CORTE_MS) return;
     var p = caProcessosDoTexto_(String(l[2]), false);
@@ -638,7 +647,7 @@ function mcEscrever_(planilha, historico, novas) {
   var topo = [["PAINEL CENTRAL — atualizado em " + Utilities.formatDate(new Date(), CA_FUSO, "dd/MM/yyyy HH:mm")],
     [historico ? "Histórico: análise do Takeout, conferida só por IA e aceita pelo usuário. Automático: regra do script e IA, sem conferência por pessoa." : "ATENÇÃO: histórico não importado — os números abaixo são só do período automático."],
     ["O automático vê as respostas aos pedidos e o que o flow classificar; o histórico viu a caixa inteira. Compare com cuidado."],
-    ["Orçamentos, negativas, dúvidas e fornecedores por processo NÃO estão aqui: têm uma só fonte, as abas Resumo, Por mês, Consultas, Por processo e Por fornecedor."]]
+    ["Orçamentos, negativas, dúvidas e motivos são contados por E-MAIL. A aba Resumo conta por CONSULTA (fornecedor × pedido) e só pedidos de 2026: os totais diferem. Fornecedores por processo estão só nas abas Consultas, Por processo e Por fornecedor."]]
     .concat(mcInsights_(historico || [], novas, anoCorte).map(function (f) { return ["• " + f]; }));
   aba.getRange(1, 1, topo.length, 1).setValues(topo);
   aba.getRange(1, 1, 1, 1).setFontWeight("bold");

@@ -10,17 +10,22 @@
  * objeto, finalidade, "responder até"), então a leitura automática das respostas não precisa adivinhar nada.
  *
  * COMO USAR (aba "Pedidos" da planilha nova de métricas):
- *   1. Preencher uma linha: processo, objeto curto, objeto completo, finalidade, responder até, anexos
- *      (links do Drive, um por linha) e, se quiser, e-mails extras.
+ *   1. Preencher uma linha: processo, objeto curto, objeto completo, finalidade, o prazo (OU "Prazo (dias
+ *      úteis)", e o script calcula a data, OU "Responder até"), anexos (links do Drive, um por linha) e, se
+ *      quiser, e-mails em "Para", "CC" e "CCO".
  *   2. Marcar a caixa "Gerar rascunho?".
  *   3. O script cria o rascunho em compras@ (fornecedores em CÓPIA OCULTA) e escreve o resultado na coluna
  *      "Situação". Abrir o rascunho no Gmail, conferir e enviar.
- *   Destinatários = linhas da aba "Fornecedores" cuja coluna "Processos Cotação" tem o processo + os extras,
+ *   CCO = linhas da aba "Fornecedores" cuja coluna "Processos Cotação" tem o processo + os digitados em "CCO",
  *   menos quem já recebeu este processo, menos endereços que já voltaram como inexistentes.
+ *   "Para" vazio = o rascunho sai endereçado à própria compras@. "Para" e "CC" aparecem para todos que recebem;
+ *   em envios divididos em vários rascunhos, entram só no primeiro.
+ *   Dias úteis pulam sábado e domingo; FERIADO NÃO É DESCONTADO (a "Situação" mostra a data para conferir).
  *
  * FORMATAÇÃO PADRÃO (rascunho-modelo): crie no Gmail da compras@ UM rascunho com o assunto "MODELO PEDIDO",
  *   sem destinatário, formatado como o e-mail oficial (negrito, cores, logotipo, assinatura). Onde o texto muda,
- *   escreva {{PROCESSO}}, {{OBJETO}}, {{PRAZO}} (obrigatórios), {{FINALIDADE}} e {{OBJETO_CURTO}} (opcionais).
+ *   escreva {{PROCESSO}}, {{OBJETO}}, {{PRAZO}} (obrigatórios), {{FINALIDADE}}, {{OBJETO_CURTO}} e
+ *   {{DIAS_UTEIS}} (opcionais).
  *   Para outro campo variável, crie uma coluna DEPOIS de "Rascunhos" (título "Local de entrega" →
  *   {{LOCAL_DE_ENTREGA}}).
  *   O script copia o corpo desse rascunho e preenche os campos; o modelo não é alterado. O assunto continua o
@@ -33,16 +38,24 @@
  *   3. Rodar `rascunhoInstalarGatilho` UMA vez: marcar a caixa passa a gerar o rascunho sozinho.
  *      Sem o gatilho, rodar `rascunhoGerarPedidos` pelo editor depois de marcar a caixa.
  *
+ * ATUALIZAÇÃO de uma aba "Pedidos" no formato anterior: colar o arquivo novo e rodar `rascunhoPrepararAba` —
+ *   as colunas novas são inseridas e o que já estava preenchido é mantido.
+ *
  * SEGURANÇA: o gatilho roda como compras@ para qualquer pessoa que edite a planilha de métricas. Quem pode
  * editar a planilha pode fazer nascer um rascunho na caixa (não um envio). Compartilhe a planilha só com a
  * Divisão.
  */
 
 var RP_ABA = "Pedidos";
-var RP_COL = ["Processo (N/AAAA)", "Objeto curto (vai no assunto)", "Objeto completo", "Finalidade", "Responder até (DD/MM/AAAA)",
+var RP_COL = ["Processo (N/AAAA)", "Objeto curto (vai no assunto)", "Objeto completo", "Finalidade", "Prazo (dias úteis)",
+  "Responder até (DD/MM/AAAA)", "Anexos (links do Drive, um por linha)", "Para (e-mails)", "CC (e-mails)", "CCO (e-mails extras)",
+  "Reenviar a quem já recebeu este processo?", "Gerar rascunho?", "Situação (preenchida pelo script)", "Destinatários", "Rascunhos"];
+var RP_I = { processo: 0, objetoCurto: 1, objetoCompleto: 2, finalidade: 3, diasUteis: 4, responderAte: 5, anexos: 6, para: 7, cc: 8, cco: 9,
+  reenviar: 10, gerar: 11, situacao: 12 }; // base 0
+// Formato anterior (12 colunas): é reconhecido pelo cabeçalho e migrado por `rpMigrarAba_`.
+var RP_COL_ANTERIOR = ["Processo (N/AAAA)", "Objeto curto (vai no assunto)", "Objeto completo", "Finalidade", "Responder até (DD/MM/AAAA)",
   "Anexos (links do Drive, um por linha)", "Destinatários extras (e-mails)", "Reenviar a quem já recebeu este processo?",
   "Gerar rascunho?", "Situação (preenchida pelo script)", "Destinatários", "Rascunhos"];
-var RP_I_GERAR = 8; // base 0
 var RP_LOTE = 250; // acima de uns 10 mil caracteres a leitura do campo vem cortada; 250 endereços fica abaixo disso
 var RP_MAX_ANEXOS_BYTES = 18 * 1024 * 1024; // o limite do Gmail é 25 MB já codificado (a codificação acrescenta ~1/3)
 var RP_GATILHO_FUNCAO = "rascunhoAoEditar";
@@ -56,6 +69,7 @@ var RP_ASSUNTO_MODELO = "MODELO PEDIDO"; // assunto do rascunho que serve de mol
 
 var RP_FINALIDADES = ["Pesquisa de preços (estimativa)", "Compra direta", "Outra"];
 var RP_AVISO_DIARIO = 2000; // o Gmail limita 3.000 destinatários externos por dia na conta
+var RP_MAX_DIAS_UTEIS = 80; // cabe no teto de 120 dias corridos
 var RP_CAMPOS_OBRIGATORIOS = ["PROCESSO", "OBJETO", "PRAZO"]; // sem eles o modelo levaria o dado de um pedido antigo
 
 /** Finalidade digitada → o texto exato da lista (ou "" se não for nenhuma das três). */
@@ -93,9 +107,22 @@ function rpCamposExtras_(titulos, linha) {
   return campos;
 }
 
+/** Dias úteis depois de `hoje` até `prazo`, inclusive (sábado e domingo não contam; feriado não é conhecido). */
+function rpDiasUteisAte_(hoje, prazo) {
+  var n = 0;
+  while (caSomarDiasUteis_(hoje, n + 1) <= prazo) n++;
+  return n;
+}
+
+/** Trechos de uma célula de e-mails que não têm endereço reconhecível: nenhum destinatário pode sumir calado. */
+function rpTrechosSemEmail_(texto) {
+  return String(texto || "").split(/[,;\r\n]+/).filter(function (t) { return t.trim() !== "" && caEmailsDaCelula_(t).length === 0; });
+}
+
 /**
- * Confere uma linha da aba Pedidos. `p`: { processo, objetoCurto, objetoCompleto, finalidade, responderAte }
- * (textos como aparecem na tela). Devolve { erros: [...], escrito, chave, prazo: "aaaa-mm-dd", finalidade }.
+ * Confere uma linha da aba Pedidos. `p`: { processo, objetoCurto, objetoCompleto, finalidade, diasUteis,
+ * responderAte, para, cc, cco } (textos como aparecem na tela). O prazo vem de `diasUteis` OU de `responderAte`.
+ * Devolve { erros: [...], escrito, chave, prazo: "aaaa-mm-dd", diasUteis, finalidade }.
  * Com erro, NENHUM rascunho é criado: pedido fora do padrão é o que a leitura automática não consegue ler.
  */
 function rpValidar_(p, hoje) {
@@ -117,13 +144,28 @@ function rpValidar_(p, hoje) {
   var finalidade = rpFinalidade_(p.finalidade);
   if (!finalidade) erros.push("finalidade deve ser: " + RP_FINALIDADES.join(" | "));
 
-  var m = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/.exec(String(p.responderAte || ""));
-  var prazo = m ? caIsoValido_(m[1], m[2], m[3]) : null;
-  if (!prazo) erros.push("\"responder até\" deve ser uma data DD/MM/AAAA que exista");
-  else if (prazo <= hoje) erros.push("\"responder até\" tem de ser depois de hoje");
-  else if (caDiasEntre_(hoje, prazo) > 120) erros.push("\"responder até\" a mais de 120 dias");
+  var dias = String(p.diasUteis || "").trim(), data = String(p.responderAte || "").trim();
+  var prazo = null, diasUteis = 0;
+  if (dias !== "" && data !== "") {
+    erros.push("preencha só um: \"prazo (dias úteis)\" ou \"responder até\"");
+  } else if (dias !== "") {
+    diasUteis = /^\d{1,3}$/.test(dias) ? Number(dias) : 0;
+    if (diasUteis < 1 || diasUteis > RP_MAX_DIAS_UTEIS) erros.push("\"prazo (dias úteis)\" deve ser um número de 1 a " + RP_MAX_DIAS_UTEIS);
+    else prazo = caSomarDiasUteis_(hoje, diasUteis);
+  } else {
+    var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(data);
+    prazo = m ? caIsoValido_(m[1], m[2], m[3]) : null;
+    if (!prazo) erros.push("preencha \"prazo (dias úteis)\" ou \"responder até\" com uma data DD/MM/AAAA que exista");
+    else if (prazo <= hoje) erros.push("\"responder até\" tem de ser depois de hoje");
+    else if (caDiasEntre_(hoje, prazo) > 120) erros.push("\"responder até\" a mais de 120 dias");
+    else diasUteis = rpDiasUteisAte_(hoje, prazo);
+  }
 
-  return { erros: erros, escrito: chave ? rpProcessoEscrito_(processo) : processo, chave: chave, prazo: prazo || "", finalidade: finalidade };
+  [["Para", p.para], ["CC", p.cc], ["CCO", p.cco]].forEach(function (c) {
+    if (rpTrechosSemEmail_(c[1]).length) erros.push("há texto que não é e-mail na coluna " + c[0]);
+  });
+
+  return { erros: erros, escrito: chave ? rpProcessoEscrito_(processo) : processo, chave: chave, prazo: prazo || "", diasUteis: diasUteis, finalidade: finalidade };
 }
 
 /** Assunto no padrão da Divisão. É o que `caCamposDoEnvio_` lê de volta sem nenhum desvio. */
@@ -171,11 +213,13 @@ function rpCorpo_(p, v) {
 /**
  * Quem recebe o pedido. Entram os e-mails das linhas de fornecedores cuja "Processos Cotação" tem o processo
  * e os extras digitados; saem os da própria Câmara, os que já voltaram como endereço inexistente e — salvo
- * `reenviar` — quem já recebeu este processo. Cada endereço entra uma vez só.
+ * `reenviar` — quem já recebeu este processo. Cada endereço entra uma vez só, e quem já está em Para/CC
+ * (`noCabecalho`) não entra de novo na cópia oculta.
  */
-function rpDestinatarios_(linhasFornecedores, col, chave, extrasTexto, jaConsultados, invalidos, reenviar, dominioProprio) {
+function rpDestinatarios_(linhasFornecedores, col, chave, extrasTexto, jaConsultados, invalidos, reenviar, dominioProprio, noCabecalho) {
   var r = { emails: [], doCadastro: 0, extras: 0, jaConsultados: 0, invalidos: 0, proprios: 0 };
   var vistos = {};
+  (noCabecalho || []).forEach(function (e) { vistos[e] = 1; });
   function incluir(email, origem) {
     if (vistos[email]) return;
     vistos[email] = 1;
@@ -218,14 +262,16 @@ function rpLinksSemArquivo_(texto) {
 
 /** Texto da coluna "Situação" depois de criar o(s) rascunho(s). Só contagens — nenhum endereço. */
 function rpSituacao_(d, nRascunhos, nAnexos, totalNoProcesso, quando) {
-  var partes = ["RASCUNHO CRIADO em " + quando + ": " + d.emails.length + " destinatário(s) em " + nRascunhos + " rascunho(s) (" +
-    d.doCadastro + " da planilha de fornecedores, " + d.extras + " extra(s))."];
+  var total = d.emails.length + (d.para || 0) + (d.cc || 0);
+  var partes = ["RASCUNHO CRIADO em " + quando + ": " + total + " destinatário(s) em " + nRascunhos + " rascunho(s) (" +
+    d.doCadastro + " da planilha de fornecedores, " + d.extras + " extra(s)" +
+    (d.para || d.cc ? ", " + (d.para || 0) + " em Para, " + (d.cc || 0) + " em CC" : "") + ")."];
   if (d.jaConsultados) partes.push(d.jaConsultados + " já tinham recebido este processo e ficaram de fora.");
   if (d.invalidos) partes.push(d.invalidos + " com e-mail devolvido (endereço não existe) ficaram de fora.");
   if (d.proprios) partes.push(d.proprios + " da própria Câmara ficaram de fora.");
   if (nAnexos === 0) partes.push("SEM ANEXO: anexe o Termo de Referência e o Modelo no rascunho antes de enviar.");
   if (totalNoProcesso < 3) partes.push("ATENÇÃO: menos de 3 fornecedores neste processo (a IN 65/2021 pede 3 consultados ou justificativa).");
-  if (d.emails.length > RP_AVISO_DIARIO) partes.push("ATENÇÃO: o Gmail limita 3.000 destinatários externos por dia; envie os rascunhos em dias diferentes.");
+  if (total > RP_AVISO_DIARIO) partes.push("ATENÇÃO: o Gmail limita 3.000 destinatários externos por dia; envie os rascunhos em dias diferentes.");
   partes.push("Abra o rascunho no Gmail, confira e envie.");
   return partes.join(" ");
 }
@@ -293,23 +339,47 @@ function rpImagensDoModelo_(html, nomes) {
 // PURE-END
 // =====================================================================================================
 
-/** Cria (ou completa) a aba "Pedidos": cabeçalho, colunas de texto, lista de finalidade e caixas de marcar. */
+function rpCabecalho_(aba) {
+  aba.getRange(1, 1, 1, RP_COL.length).setValues([RP_COL]).setFontWeight("bold").setBackground("#e8eaed").setWrap(true);
+}
+
+/** Cria a aba "Pedidos" (cabeçalho, colunas de texto, lista de finalidade e caixas) ou migra o formato anterior. */
 function rpAbaPedidos_(planilha) {
   var aba = planilha.getSheetByName(RP_ABA);
-  if (aba && aba.getLastRow() > 0) return aba;
+  if (aba && aba.getLastRow() > 0) return rpMigrarAba_(aba);
   if (!aba) aba = planilha.insertSheet(RP_ABA, 0);
-  aba.getRange(1, 1, 1, RP_COL.length).setValues([RP_COL]).setFontWeight("bold").setBackground("#e8eaed").setWrap(true);
+  rpCabecalho_(aba);
   aba.setFrozenRows(1);
   var n = 200;
   // Texto: "11/2026" (processo) e "04/12/2026" não podem virar data nem número.
-  [1, 2, 3, 5, 6, 7, 10].forEach(function (c) { aba.getRange(2, c, n, 1).setNumberFormat("@"); });
-  aba.getRange(2, 4, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(RP_FINALIDADES, true).setAllowInvalid(false).build());
-  aba.getRange(2, 8, n, 1).insertCheckboxes();
-  aba.getRange(2, RP_I_GERAR + 1, n, 1).insertCheckboxes();
-  aba.setColumnWidth(2, 220);
-  aba.setColumnWidth(3, 320);
-  aba.setColumnWidth(10, 520);
+  [RP_I.processo, RP_I.objetoCurto, RP_I.objetoCompleto, RP_I.diasUteis, RP_I.responderAte, RP_I.anexos, RP_I.para, RP_I.cc, RP_I.cco, RP_I.situacao]
+    .forEach(function (c) { aba.getRange(2, c + 1, n, 1).setNumberFormat("@"); });
+  aba.getRange(2, RP_I.finalidade + 1, n, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(RP_FINALIDADES, true).setAllowInvalid(false).build());
+  aba.getRange(2, RP_I.reenviar + 1, n, 1).insertCheckboxes();
+  aba.getRange(2, RP_I.gerar + 1, n, 1).insertCheckboxes();
+  aba.setColumnWidth(RP_I.objetoCurto + 1, 220);
+  aba.setColumnWidth(RP_I.objetoCompleto + 1, 320);
+  aba.setColumnWidth(RP_I.situacao + 1, 520);
   return aba;
+}
+
+/** Aba no formato anterior: INSERE "Prazo (dias úteis)", "Para" e "CC" (as linhas preenchidas acompanham). */
+function rpMigrarAba_(aba) {
+  var titulos = aba.getRange(1, 1, 1, RP_COL_ANTERIOR.length).getDisplayValues()[0];
+  if (titulos.join("|") !== RP_COL_ANTERIOR.join("|")) return aba;
+  aba.insertColumnsBefore(RP_I.diasUteis + 1, 1);
+  aba.insertColumnsBefore(RP_I.para + 1, 2);
+  rpCabecalho_(aba);
+  var n = Math.max(200, aba.getLastRow() - 1);
+  [RP_I.diasUteis, RP_I.para, RP_I.cc].forEach(function (c) {
+    aba.getRange(2, c + 1, n, 1).clearDataValidations().setNumberFormat("@"); // a coluna inserida herda a da vizinha
+  });
+  return aba;
+}
+
+/** Colunas fixas fora do lugar fariam o script ler um campo como outro (e-mail errado no rascunho). */
+function rpColunasForaDoLugar_(titulos) {
+  return RP_COL.filter(function (t, i) { return String(titulos[i]).trim() !== t; });
 }
 
 /** O que o registro já sabe: quem recebeu cada processo e quais endereços voltaram como inexistentes. */
@@ -378,10 +448,12 @@ function rascunhoGerarPedidos() {
     var aba = rpAbaPedidos_(planilha);
     var n = aba.getLastRow() - 1;
     if (n < 1) { Logger.log("Aba Pedidos sem linhas."); return; }
-    var marcadas = aba.getRange(2, RP_I_GERAR + 1, n, 1).getValues();
-    var reenviar = aba.getRange(2, 8, n, 1).getValues();
     var colunas = Math.max(aba.getLastColumn(), RP_COL.length);
     var titulos = aba.getRange(1, 1, 1, colunas).getDisplayValues()[0];
+    var fora = rpColunasForaDoLugar_(titulos);
+    if (fora.length) { Logger.log("CABEÇALHO da aba Pedidos fora do padrão; nada foi gerado. Devolva ao lugar: " + fora.join(" | ")); return; }
+    var marcadas = aba.getRange(2, RP_I.gerar + 1, n, 1).getValues();
+    var reenviar = aba.getRange(2, RP_I.reenviar + 1, n, 1).getValues();
     var textos = aba.getRange(2, 1, n, colunas).getDisplayValues();
     var pendentes = [];
     marcadas.forEach(function (l, i) { if (l[0] === true) pendentes.push(i); });
@@ -395,25 +467,36 @@ function rascunhoGerarPedidos() {
     pendentes.forEach(function (i) {
       var linha = i + 2;
       var resultado = function (situacao, nDest, nRasc) {
-        aba.getRange(linha, RP_I_GERAR + 2, 1, 3).setValues([[situacao, nDest, nRasc]]);
+        aba.getRange(linha, RP_I.situacao + 1, 1, 3).setValues([[situacao, nDest, nRasc]]);
         SpreadsheetApp.flush();
       };
-      aba.getRange(linha, RP_I_GERAR + 1).setValue(false); // desmarca ANTES: a mesma linha não é pega duas vezes
+      aba.getRange(linha, RP_I.gerar + 1).setValue(false); // desmarca ANTES: a mesma linha não é pega duas vezes
       SpreadsheetApp.flush();
       var t = textos[i];
-      var p = { processo: t[0], objetoCurto: t[1], objetoCompleto: t[2], finalidade: t[3], responderAte: t[4] };
+      var p = {};
+      ["processo", "objetoCurto", "objetoCompleto", "finalidade", "diasUteis", "responderAte", "para", "cc", "cco"]
+        .forEach(function (campo) { p[campo] = t[RP_I[campo]]; });
       var v = rpValidar_(p, hoje);
       if (v.erros.length) { relato.recusados++; resultado("CORRIGIR e marcar de novo: " + v.erros.join("; ") + ".", "", ""); return; }
       var jaConsultados = base.consultados[v.chave] || {};
-      var d = rpDestinatarios_(forn ? forn.linhas : [], forn ? forn.col : { processos: 0, email: 0 }, v.chave, t[6], jaConsultados,
-        base.invalidos, reenviar[i][0] === true, CA_DOMINIO_PROPRIO);
-      if (!d.emails.length) {
+      var para = caEmailsDaCelula_(p.para);
+      var cc = caEmailsDaCelula_(p.cc).filter(function (e) { return para.indexOf(e) === -1; });
+      if (para.concat(cc).some(function (e) { return base.invalidos[e]; })) {
         relato.recusados++;
-        resultado("SEM DESTINATÁRIOS: nenhuma linha da planilha de fornecedores tem " + v.escrito + " em \"Processos Cotação\" (ou todos já receberam) e não há e-mails extras." +
+        resultado("CORRIGIR e marcar de novo: há e-mail em \"Para\" ou \"CC\" que já voltou como endereço inexistente.", "", "");
+        return;
+      }
+      var d = rpDestinatarios_(forn ? forn.linhas : [], forn ? forn.col : { processos: 0, email: 0 }, v.chave, p.cco, jaConsultados,
+        base.invalidos, reenviar[i][0] === true, CA_DOMINIO_PROPRIO, para.concat(cc));
+      d.para = para.length;
+      d.cc = cc.length;
+      if (!d.emails.length && !para.length) {
+        relato.recusados++;
+        resultado("SEM DESTINATÁRIOS: nenhuma linha da planilha de fornecedores tem " + v.escrito + " em \"Processos Cotação\" (ou todos já receberam) e não há e-mails em \"Para\" nem em \"CCO\"." +
           (forn ? "" : " Planilha de fornecedores não lida: " + relato.fornecedores + "."), 0, 0);
         return;
       }
-      var anexos = rpAnexos_(t[5]);
+      var anexos = rpAnexos_(t[RP_I.anexos]);
       if (anexos.erro) { relato.recusados++; resultado("CORRIGIR e marcar de novo: " + anexos.erro + ".", "", ""); return; }
       var assunto = rpAssunto_(p, v), corpo = rpCorpo_(p, v);
       var html = "", avisoModelo = "";
@@ -425,6 +508,7 @@ function rascunhoGerarPedidos() {
         valores.OBJETO_CURTO = String(p.objetoCurto).trim();
         valores.FINALIDADE = v.finalidade;
         valores.PRAZO = caBr_(v.prazo);
+        valores.DIAS_UTEIS = String(v.diasUteis);
         var cheio = rpPreencherModelo_(lido.modelo.html, valores);
         if (cheio.faltando.length || cheio.desconhecidos.length) {
           relato.recusados++;
@@ -441,24 +525,32 @@ function rascunhoGerarPedidos() {
         avisoModelo = " SEM FORMATAÇÃO: não há rascunho \"" + RP_ASSUNTO_MODELO + "\" no Gmail; saiu o texto simples.";
       }
       var lotes = rpLotes_(d.emails, RP_LOTE), criados = 0;
+      if (!lotes.length) lotes = [[]]; // só "Para" (e CC): um rascunho sem cópia oculta
+      var total = d.emails.length + para.length + cc.length;
+      // Para o aviso da IN 65 contam os consultados de fora da Câmara em Para e CCO; quem está só em CC não conta.
+      var consultadosAgora = d.emails.concat(para.filter(function (e) { return e.slice(e.lastIndexOf("@") + 1) !== CA_DOMINIO_PROPRIO; }));
       try {
-        lotes.forEach(function (lote) {
-          var opcoes = { bcc: lote.join(","), name: RP_NOME_REMETENTE };
+        lotes.forEach(function (lote, k) {
+          var opcoes = { name: RP_NOME_REMETENTE };
+          if (lote.length) opcoes.bcc = lote.join(",");
+          if (k === 0 && cc.length) opcoes.cc = cc.join(",");
           if (anexos.blobs.length) opcoes.attachments = anexos.blobs;
           if (html) { opcoes.htmlBody = html; opcoes.inlineImages = lido.modelo.imagens; }
-          GmailApp.createDraft(CAIXA_ESPERADA, assunto, corpo, opcoes); // RASCUNHO: fornecedores em cópia oculta; nada é enviado
+          var destino = k === 0 && para.length ? para.join(",") : CAIXA_ESPERADA;
+          GmailApp.createDraft(destino, assunto, corpo, opcoes); // RASCUNHO: fornecedores em cópia oculta; nada é enviado
           criados++;
         });
       } catch (e) {
         relato.recusados++;
         resultado("ERRO depois de " + criados + " rascunho(s): " + String(e && e.message || e).slice(0, 120) +
-          ". Apague no Gmail os rascunhos deste processo e marque de novo.", d.emails.length, criados);
+          ". Apague no Gmail os rascunhos deste processo e marque de novo.", total, criados);
         return;
       }
       relato.criados += criados;
-      resultado(rpSituacao_(d, criados, anexos.blobs.length, rpTotalNoProcesso_(jaConsultados, d.emails),
+      resultado(rpSituacao_(d, criados, anexos.blobs.length, rpTotalNoProcesso_(jaConsultados, consultadosAgora),
         Utilities.formatDate(new Date(), CA_FUSO, "dd/MM/yyyy HH:mm")) + avisoModelo +
-        (forn ? "" : " ATENÇÃO: planilha de fornecedores não lida (" + relato.fornecedores + "); só os e-mails extras entraram."), d.emails.length, criados);
+        (String(p.diasUteis || "").trim() ? " RESPONDER ATÉ " + caBr_(v.prazo) + " (" + v.diasUteis + " dia(s) úteis; feriado não é descontado, confira)." : "") +
+        (forn ? "" : " ATENÇÃO: planilha de fornecedores não lida (" + relato.fornecedores + "); só os e-mails extras entraram."), total, criados);
     });
     Logger.log("PEDIDOS " + JSON.stringify(relato));
   } finally {
@@ -471,7 +563,9 @@ function rascunhoAoEditar(e) {
   if (!e || !e.range) return;
   var aba = e.range.getSheet();
   if (aba.getName() !== RP_ABA || e.range.getLastRow() < 2) return;
-  if (e.range.getColumn() > RP_I_GERAR + 1 || e.range.getLastColumn() < RP_I_GERAR + 1) return;
+  // Pelo título, e não pela posição: numa aba ainda no formato anterior a caixa está em outra coluna.
+  var gerar = aba.getRange(1, 1, 1, RP_COL.length).getDisplayValues()[0].indexOf(RP_COL[RP_I.gerar]) + 1;
+  if (!gerar || e.range.getColumn() > gerar || e.range.getLastColumn() < gerar) return;
   rascunhoGerarPedidos();
 }
 

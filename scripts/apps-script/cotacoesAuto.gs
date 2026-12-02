@@ -246,15 +246,20 @@ var CA_PISTA_MOTIVO = { 1: /ramo|objeto/, 2: /regi/, 3: /disponib|momento/, 4: /
  * as 3 primeiras linhas úteis do que o fornecedor escreveu (sem a citação). Vale quando a linha é SÓ o
  * número (com rótulo opcional: "motivo 3", "opção 2", "sem interesse: 4") ou o número seguido do texto do
  * próprio modelo ("1 - ramo ou objeto diferente"). "2 dias para entrega?" NÃO vale: número com outro texto.
+ * "1." sozinho seguido, mais abaixo, de "2." é marcador de lista numerada (lista de dúvidas), não é código.
  */
 function caCodigoNegativa_(textoProprio) {
-  var linhas = String(textoProprio || "").split(/\r?\n/)
+  var todas = String(textoProprio || "").split(/\r?\n/)
     .map(function (l) { return l.trim().toLowerCase(); })
-    .filter(function (l) { return l !== "" && !/^(bom dia|boa tarde|boa noite|ol[aá]|oi|prezad[oa]s?|senhor(es|a|as)?|car[oa]s?)\b[^0-9]{0,40}$/.test(l); })
-    .slice(0, 3);
+    .filter(function (l) { return l !== "" && !/^(bom dia|boa tarde|boa noite|ol[aá]|oi|prezad[oa]s?|senhor(es|a|as)?|car[oa]s?)\b[^0-9]{0,40}$/.test(l); });
+  var linhas = todas.slice(0, 3);
   for (var i = 0; i < linhas.length; i++) {
     var so = /^(?:sem interesse|motivo|op[cç][aã]o|n[uú]mero|resposta|item)?\s*[:.,\-–]?\s*(?:n[ºo°]\.?\s*)?([1-6])\s*[.)]?$/.exec(linhas[i]);
-    if (so) return CA_MOTIVOS[so[1]];
+    if (so) {
+      var proximo = new RegExp("^" + (Number(so[1]) + 1) + "\\s*[.)](\\s|$)");
+      if (todas.slice(i + 1).some(function (l) { return proximo.test(l); })) return null;
+      return CA_MOTIVOS[so[1]];
+    }
     var com = /^([1-6])\s*[-–:.)]\s*(.+)$/.exec(linhas[i]);
     if (com && CA_PISTA_MOTIVO[com[1]].test(com[2])) return CA_MOTIVOS[com[1]];
   }
@@ -306,10 +311,14 @@ function caLerFlow_(linhas) {
 function caClasseFinal_(r, f) {
   if (r.classeRegra === "orcamento") return { classe: "orcamento", detalhe: "", origem: "regra" };
   if (r.codigo) return { classe: "negativa", detalhe: r.codigo, origem: "codigo" };
-  if (r.classeRegra === "recusa") return { classe: "negativa", detalhe: f && f.tipo === "negativa" ? f.motivo : "", origem: "regra" };
+  if (r.classeRegra === "recusa") {
+    var doFlow = f && f.tipo === "negativa" ? f.motivo : "";
+    // "sem_motivo" do flow cede a um motivo que o texto diz com clareza.
+    return { classe: "negativa", detalhe: (doFlow !== "sem_motivo" && doFlow) || r.motivoTexto || doFlow, origem: "regra" };
+  }
   if (r.classeRegra === "duvida") return { classe: "duvida", detalhe: f && f.tipo === "duvida" ? f.tema : "", origem: "regra" };
   if (f && f.tipo === "orcamento") return { classe: "orcamento", detalhe: "", origem: "flow" };
-  if (f && f.tipo === "negativa") return { classe: "negativa", detalhe: f.motivo, origem: "flow" };
+  if (f && f.tipo === "negativa") return { classe: "negativa", detalhe: (f.motivo !== "sem_motivo" && f.motivo) || r.motivoTexto || f.motivo, origem: "flow" };
   if (f && f.tipo === "duvida") return { classe: "duvida", detalhe: f.tema, origem: "flow" };
   return { classe: "outra", detalhe: "", origem: "regra" };
 }
@@ -785,7 +794,7 @@ function caEtapaRespostas_(planilha, inicio, relato, dias, indices) {
     var envs = enviosPorFio[fioId].sort(function (a, b) { return a.data.getTime() - b.data.getTime(); });
     var mensagens = lvComTentativas_(relato, "resposta " + fioId, function () { return GmailApp.getThreadById(fioId).getMessages(); });
     if (!mensagens) continue;
-    var linhas = [];
+    var linhas = [], motivos = [];
     mensagens.forEach(function (m) {
       var data = m.getDate();
       var remetente = enderecos_(m.getFrom())[0] || "";
@@ -812,11 +821,13 @@ function caEtapaRespostas_(planilha, inicio, relato, dias, indices) {
         var sug = sugestoesDoTexto_(proprio, recusa);
         classe = lvClasse_(pdfs, recusa, sug.provavelOrcamento, sug.provavelDuvida);
         codigo = caCodigoNegativa_(proprio) || "";
+        if (typeof caMotivoDoTexto_ === "function") motivos.push([m.getId(), classe, caMotivoDoTexto_(proprio)]);
       }
       linhas.push([m.getId(), fioId, envio.id, data, tipo, remetente, ligacao.tipo, ligacao.destinatario, pdfs, classe, codigo, lvLink_(m.getId())]);
       gravadas[m.getId()] = 1;
     });
     caAnexar_(abaResp, linhas, [1, 2, 3]);
+    if (motivos.length) caAnexar_(lvAba_(planilha, CA_ABA_MOTIVOS, CA_COL_MOTIVOS), motivos, [1]);
     novas += linhas.length;
   }
   relato.respostasNovas = novas;
@@ -873,8 +884,11 @@ function caCarregarEConsolidar_(planilha, hoje) {
       finalidade: String(l[6]), responderAte: String(l[7]), noPadrao: String(l[9]) === "", destinatarios: dests[l[0]] || [], link: String(l[10]),
     };
   });
+  var motivos = typeof caLerMotivos_ === "function" ? caLerMotivos_(planilha) : {};
   var respostas = lvLer_(lvAba_(planilha, CA_ABA_RESP, CA_COL_RESP), CA_COL_RESP.length).map(function (l) {
-    return { id: String(l[0]), envioId: String(l[2]), data: new Date(l[3]), tipo: String(l[4]), destinatario: String(l[7]), classeRegra: String(l[9]), codigo: String(l[10]) };
+    var m = motivos[String(l[0])];
+    return { id: String(l[0]), envioId: String(l[2]), data: new Date(l[3]), tipo: String(l[4]), destinatario: String(l[7]),
+      classeRegra: m ? m.classeRegra : String(l[9]), codigo: String(l[10]), motivoTexto: m ? m.motivo : "" };
   });
   var devolucoes = lvLer_(lvAba_(planilha, CA_ABA_DEV, CA_COL_DEV), 6).map(function (l) {
     return { data: new Date(l[1]), tipo: String(l[3]), categoria: String(l[4]), endereco: String(l[5]) };

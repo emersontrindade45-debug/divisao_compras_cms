@@ -95,6 +95,7 @@ export class FaixaFalsa {
   setBackground(): this { return this; }
   setWrap(): this { return this; }
   setDataValidation(): this { return this; }
+  clearDataValidations(): this { return this; }
   getSheet(): AbaFalsa { return this.aba; }
   getRow(): number { return this.l; }
   getColumn(): number { return this.c; }
@@ -129,6 +130,15 @@ export class AbaFalsa {
   getDataRange(): FaixaFalsa { return this.getRange(1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); }
   getMaxRows(): number { return Math.max(1000, this.celulas.length); }
   setFrozenRows(): this { return this; }
+  insertColumnsBefore(coluna: number, quantas: number): this {
+    for (const l of this.celulas) if (l.length >= coluna) l.splice(coluna - 1, 0, ...new Array<Celula>(quantas).fill(""));
+    const formatos = [...this.formatos];
+    this.formatos = new Map(formatos.map(([chave, f]) => {
+      const [r, k] = chave.split(",").map(Number);
+      return [`${r},${k >= coluna - 1 ? k + quantas : k}`, f];
+    }));
+    return this;
+  }
   setColumnWidth(): this { return this; }
   clear(): this { this.celulas = []; this.formatos.clear(); return this; }
   clearContents(): this { this.celulas = []; return this; }
@@ -193,7 +203,7 @@ export class FioFalso {
   isInSpam(): boolean { return this.pasta === "spam"; }
 }
 
-export interface Rascunho { para: string; assunto: string; corpo: string; cco: string; anexos: number; nome: string; html?: string; imagens?: string[] }
+export interface Rascunho { para: string; assunto: string; corpo: string; cc: string; cco: string; anexos: number; nome: string; html?: string; imagens?: string[] }
 export interface Modelo { assunto: string; html: string; imagens: string[] }
 
 export interface GoogleFalso {
@@ -254,6 +264,11 @@ export function criarGoogleFalso(conta: string): GoogleFalso {
 
   const servicos: Record<string, unknown> = {
     GmailApp: {
+      getMessageById: (id: string) => {
+        const m = fios.flatMap((f) => f.getMessages()).find((x) => x.getId() === id);
+        if (!m) throw new Error(`mensagem ${id} não existe`);
+        return m;
+      },
       search: (consulta: string, inicio: number, max: number) => buscar(consulta).slice(inicio, inicio + max),
       getThreadById: (id: string) => {
         const f = fios.find((x) => x.id === id);
@@ -267,8 +282,8 @@ export function criarGoogleFalso(conta: string): GoogleFalso {
           getAttachments: () => m.imagens.map((n) => ({ getName: () => n, copyBlob: () => n })),
         }),
       })),
-      createDraft: (para: string, assunto: string, corpo: string, opcoes: { bcc?: string; attachments?: unknown[]; name?: string; htmlBody?: string; inlineImages?: Record<string, unknown> }) => {
-        rascunhos.push({ para, assunto, corpo, cco: opcoes?.bcc ?? "", anexos: opcoes?.attachments?.length ?? 0, nome: opcoes?.name ?? "", html: opcoes?.htmlBody, imagens: opcoes?.inlineImages ? Object.keys(opcoes.inlineImages) : undefined });
+      createDraft: (para: string, assunto: string, corpo: string, opcoes: { cc?: string; bcc?: string; attachments?: unknown[]; name?: string; htmlBody?: string; inlineImages?: Record<string, unknown> }) => {
+        rascunhos.push({ para, assunto, corpo, cc: opcoes?.cc ?? "", cco: opcoes?.bcc ?? "", anexos: opcoes?.attachments?.length ?? 0, nome: opcoes?.name ?? "", html: opcoes?.htmlBody, imagens: opcoes?.inlineImages ? Object.keys(opcoes.inlineImages) : undefined });
         return {};
       },
     },
@@ -286,6 +301,7 @@ export function criarGoogleFalso(conta: string): GoogleFalso {
       getScriptProperties: () => ({
         getProperty: (k: string) => propriedades.get(k) ?? null,
         setProperty: (k: string, v: string) => { propriedades.set(k, v); },
+        deleteProperty: (k: string) => { propriedades.delete(k); },
       }),
     },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock: () => {} }) },
@@ -312,7 +328,7 @@ export function criarGoogleFalso(conta: string): GoogleFalso {
   return { servicos, planilhas, fios, rascunhos, modelos, registros, propriedades, gatilhos, novaPlanilha };
 }
 
-const ARQUIVOS = ["respostasCotacao.gs", "levantamento2026.gs", "cotacoesAuto.gs", "rascunhoPedido.gs", "metricasCentral.gs"];
+const ARQUIVOS = ["respostasCotacao.gs", "levantamento2026.gs", "cotacoesAuto.gs", "motivosRecusa.gs", "rascunhoPedido.gs", "metricasCentral.gs"];
 
 /**
  * Carrega os QUATRO arquivos reais, inteiros, num escopo só — como o projeto do Apps Script faz — com os

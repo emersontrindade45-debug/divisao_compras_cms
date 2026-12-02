@@ -69,3 +69,6 @@ uploads-temp/
 /e2e/.auth/
 /playwright-report/
 /test-results/
+
+# Filtros exportados do Gmail (têm endereços reais; repo público)
+src/filtrosemail_compras/

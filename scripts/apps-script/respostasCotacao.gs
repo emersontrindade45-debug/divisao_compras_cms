@@ -401,7 +401,7 @@ function semCitacao_(corpo) {
 function provavelRecusa_(texto) {
   var t = normalizar_(semAssinatura_(texto));
   // "temos interesse" só protege quando NÃO vem depois de "não" ("não temos interesse" é recusa).
-  var guarda = /((?<!n[aã]o )temos interesse|estamos providenciando|extens[aã]o (do )?prazo|possibilidade de|gostaria de (saber|validar)|poderia)/;
+  var guarda = /((?<!n[aã]o )temos interesse|estamos providenciando|(?<!n[aã]o )estamos elaborando|extens[aã]o (do )?prazo|(?<!n[aã]o (temos|teremos|h[aá]) (a )?)possibilidade de|gostaria de (saber|validar)|poderia)/;
   var recusa = new RegExp("(" + [
     // "não" + verbo de atender/fornecer/participar (singular, plural e futuro)
     "n[aã]o (conseguimos|conseguiremos|consigo|vamos conseguir|vou conseguir) (atend\\w*|participar|cotar|enviar|fornecer|ofertar|apresentar|fazer|contribuir|ajudar|prosseguir|seguir|assumir|orçar|responder|a demanda)",
@@ -412,6 +412,8 @@ function provavelRecusa_(texto) {
     "n[aã]o h[aá] (interesse|tempo h[aá]bil)",
     "n[aã]o (estamos|estou) (mais |participando|assumindo|fornecendo|fazendo|trabalhando|atuando|atendendo|operando|disponibilizando|conseguindo (repassar|cotar|atender|participar|fornecer))",
     "n[aã]o participar",
+    "n[aã]o (ir[aá] |ir[aã]o )?apresentar([aá]|[aã]o)? (uma |a )?(proposta|cota[cç][aã]o|or[cç]amento)",
+    "n[aã]o (temos|teremos|h[aá]) (a )?possibilidade de (apresent|atend|particip|cot|envi|fornec|or[cç])",
     "n[aã]o (reunimos|contempla|contemplamos|possui|possuo) (condi|a solu|habilita|habita|esse|este)",
     "nossa atua[cç][aã]o n[aã]o contempla",
     "n[aã]o [eé] (compat[ií]vel|o (meu|nosso) ramo)",

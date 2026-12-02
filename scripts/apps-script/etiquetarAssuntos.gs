@@ -1,8 +1,11 @@
 /**
- * Etiquetas por assunto (licitação, administrativo, não entregue) e contagem.
+ * Etiquetas por assunto (licitação, administrativo, retorno de entrega) e contagem.
  * Cole como SEGUNDO arquivo do projeto "Etiquetar Automaticamente Processos" (reusa
- * `DOMINIO` de etiquetarProcessos.gs). Só LÊ e-mails e mexe em marcadores: nunca envia, apaga nem move. A única etiqueta que RETIRA é
- * "Retorno/Não entregue", de conversa em que um fornecedor já respondeu. A contagem grava SÓ id do e-mail, data e etiqueta — sem assunto, remetente ou texto.
+ * `DOMINIO` de etiquetarProcessos.gs). Só LÊ e-mails e mexe em marcadores: nunca envia, apaga nem move.
+ * Cada conversa fica com NO MÁXIMO UMA entre "Retorno/Não entregue", "Retorno/Leitura" e "Retorno/Atraso" (nesta ordem);
+ * com resposta de fornecedor, sai "Não entregue" e "Atraso". Conversa com aviso do servidor perde a etiqueta de marketing.
+ * Não pode haver filtro do Gmail aplicando as três, senão ele volta a duplicar. São essas as únicas etiquetas que RETIRA.
+ * A contagem grava SÓ id do e-mail, data e etiqueta — sem assunto, remetente ou texto.
  *
  * Uso: 1) AS_SIMULAR = true e rodar `assuntosRecentes`; 2) AS_SIMULAR = false e rodar de novo;
  *      3) `instalarAcionadorAssuntos` uma vez; 4) `assuntosAntigos` até TERMINOU (2025 em diante).
@@ -13,12 +16,18 @@ var AS_ANO_INICIAL = 2025;
 var AS_PROP_PLANILHA = "ASSUNTOS_CONTAGEM_ID";
 var AS_PROP_POSICAO = "ASSUNTOS_POSICAO";
 var AS_ORCAMENTO_MS = 4.5 * 60 * 1000;
-var AS_MARKETING = "[IA] Ruído - Marketing";
+var AS_MARKETING = "Ruído - Marketing";
+var AS_MARKETINGS = [AS_MARKETING];
 var AS_NAO_ENTREGUE = "Retorno/Não entregue";
+var AS_LEITURA = "Retorno/Leitura";
+var AS_ATRASO = "Retorno/Atraso";
+// A ordem é a prioridade.
+var AS_RETORNOS = [AS_NAO_ENTREGUE, AS_LEITURA, AS_ATRASO];
 
 // PURE-BEGIN-ASSUNTOS
 // Aviso de leitura e resposta automática chegam sozinhos: não são resposta do fornecedor.
-var AS_SEM_PESSOA = /^\s*(?:lidas?\s*:|read\s*:|resposta autom[aá]tica|automatic reply|auto[- ]?reply|ausente|out of office|fora do escrit[oó]rio|recebemos sua mensagem)/i;
+var AS_AVISO_LEITURA = /^\s*(?:(?:n[aã]o\s+)?lidas?|(?:not\s+)?read)\s*:/i;
+var AS_SEM_PESSOA = /^\s*(?:(?:n[aã]o\s+)?lidas?\s*:|(?:not\s+)?read\s*:|resposta autom[aá]tica|automatic reply|auto[- ]?reply|ausente|out of office|fora do escrit[oó]rio|recebemos sua mensagem)/i;
 
 /** Mensagem de alguém de fora da Câmara, que não seja aviso do servidor nem automática. */
 function asEhResposta_(de, assunto) {
@@ -44,6 +53,19 @@ var AS_EDITAL = /preg[ãa]o|edital|concorr[êe]ncia|dispensa eletr|\bPE\s*(?:n[�
 // Em mensagens da Câmara, mudança escrita no corpo.
 var AS_CORRECAO = /retific|nova data|adiad|adiament|remarcad|suspens[ao]|republica|revogad/i;
 
+function asEhServidor_(de) {
+  return /mailer-daemon|postmaster/i.test(String(de || ""));
+}
+
+/** presentes: { etiqueta de retorno: 1 }. Devolve a única que a conversa deve ter, ou "". */
+function asRetorno_(presentes, respondida) {
+  for (var i = 0; i < AS_RETORNOS.length; i++) {
+    var nome = AS_RETORNOS[i];
+    if (presentes[nome] && !(respondida && nome !== AS_LEITURA)) return nome;
+  }
+  return "";
+}
+
 /**
  * m: { assunto, de, corpo() }. marketing: a conversa está marcada como propaganda.
  * Devolve UMA etiqueta ou "".
@@ -52,11 +74,11 @@ function asClassificar_(m, marketing) {
   var assunto = String(m.assunto || "");
   var de = String(m.de || "").toLowerCase();
   var camara = de.indexOf(DOMINIO) !== -1;
-  if (/mailer-daemon|postmaster/.test(de)) {
-    return /delay|atraso|ainda tentando/i.test(assunto) ? "" : AS_NAO_ENTREGUE;
+  if (asEhServidor_(de)) {
+    return /delay|atras|ainda tentando/i.test(assunto) ? AS_ATRASO : AS_NAO_ENTREGUE;
   }
   if (/recebimento de processos/i.test(assunto)) return "";
-  if (/^\s*(lidas?|read)\s*:/i.test(assunto)) return ""; // aviso de leitura não é o e-mail
+  if (AS_AVISO_LEITURA.test(assunto)) return camara ? "" : AS_LEITURA; // o recibo enviado pela própria caixa não conta
   var resposta = /^\s*(re|res)\s*:/i.test(assunto);
   var encaminhado = /^\s*(enc|fwd?)\s*:/i.test(assunto);
   var chamado = AS_REGRAS[0][1].test(assunto);
@@ -140,17 +162,19 @@ function asMarcador_(nome, cache) {
 function asProcessar_(conversa, estado) {
   var nomes = conversa.getLabels().map(function (l) { return l.getName(); });
   var mensagens = conversa.getMessages();
-  var marketing = nomes.indexOf(AS_MARKETING) !== -1;
+  // Aviso do servidor não é propaganda, mesmo que um filtro tenha marcado a conversa assim.
+  var comAviso = mensagens.some(function (m) { return asEhServidor_(m.getFrom()); });
+  var marketing = !comAviso && nomes.indexOf(AS_MARKETING) !== -1;
   var respondida = mensagens.some(function (m) { return !m.isDraft() && asEhResposta_(m.getFrom(), m.getSubject()); });
-  var daConversa = {};
+  var daConversa = {}, retornos = {};
   mensagens.forEach(function (m) {
     if (m.isDraft() || m.getDate().getFullYear() < AS_ANO_INICIAL) return;
     var etiqueta = asClassificar_({
       assunto: m.getSubject(), de: m.getFrom(), corpo: function () { return m.getPlainBody(); },
     }, marketing);
     if (!etiqueta) return;
-    // Com resposta de fornecedor, a devolução entra na contagem mas não marca a conversa.
-    if (!(respondida && etiqueta === AS_NAO_ENTREGUE)) daConversa[etiqueta] = 1;
+    if (AS_RETORNOS.indexOf(etiqueta) !== -1) retornos[etiqueta] = 1;
+    else daConversa[etiqueta] = 1;
     var id = m.getId();
     if (estado.registrados[id]) return;
     estado.registrados[id] = 1;
@@ -161,12 +185,18 @@ function asProcessar_(conversa, estado) {
       estado.exemplos[etiqueta].push(m.getSubject());
     }
   });
-  // O aviso chega antes das respostas, então a etiqueta já aplicada precisa sair depois.
-  var retirar = respondida && nomes.indexOf(AS_NAO_ENTREGUE) !== -1;
-  if (retirar) estado.retiradas++;
+  var escolhida = asRetorno_(retornos, respondida);
+  if (escolhida) daConversa[escolhida] = 1;
+  // Sem aviso nem resposta no período, não se mexe no que já está marcado.
+  var revisar = respondida || Object.keys(retornos).length > 0;
+  var retirar = nomes.filter(function (nome) {
+    if (comAviso && AS_MARKETINGS.indexOf(nome) !== -1) return true;
+    return revisar && nome !== escolhida && AS_RETORNOS.indexOf(nome) !== -1;
+  });
+  estado.retiradas += retirar.length;
   if (!AS_SIMULAR) {
     Object.keys(daConversa).forEach(function (nome) { asMarcador_(nome, estado.marcadores).addToThread(conversa); });
-    if (retirar) asMarcador_(AS_NAO_ENTREGUE, estado.marcadores).removeFromThread(conversa);
+    retirar.forEach(function (nome) { asMarcador_(nome, estado.marcadores).removeFromThread(conversa); });
   }
 }
 
@@ -203,7 +233,7 @@ function asGravar_(estado) {
 
 function asLog_(titulo, estado) {
   Logger.log((AS_SIMULAR ? "SIMULAÇÃO. " : "") + titulo + " | " + JSON.stringify(estado.contagem) +
-    " | \"" + AS_NAO_ENTREGUE + "\" a retirar/retirada: " + estado.retiradas +
+    " | etiquetas a retirar/retiradas: " + estado.retiradas +
     (estado.planilha ? " | " + estado.planilha.getUrl() : ""));
   Object.keys(estado.exemplos).forEach(function (n) { Logger.log(n + ": " + estado.exemplos[n].join(" || ")); });
 }

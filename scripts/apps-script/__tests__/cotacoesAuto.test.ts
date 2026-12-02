@@ -175,6 +175,12 @@ describe("caCodigoNegativa_ (negativa pelo número do modelo novo)", () => {
   ])("%j não é código", (texto) => {
     expect(ca.caCodigoNegativa_(texto)).toBeNull();
   });
+  it.each([
+    ["Prezados, boa tarde!\n\nEstamos elaborando o orçamento\ne solicitamos os seguintes esclarecimentos:\n\n   1.\n\n   *Espessura:* qual?\n   2.\n\n   *Proteção:* qual?"],
+    ["Dúvidas:\n1)\nqual a espessura?\n2) qual o prazo?"],
+  ])("marcador de lista numerada não é código: %j", (texto) => {
+    expect(ca.caCodigoNegativa_(texto)).toBeNull();
+  });
   it("só olha as 3 primeiras linhas úteis", () => {
     expect(ca.caCodigoNegativa_("linha a\nlinha b\nlinha c\n3")).toBeNull();
     expect(ca.caCodigoNegativa_("linha a\nlinha b\n3")).toBe("momento");

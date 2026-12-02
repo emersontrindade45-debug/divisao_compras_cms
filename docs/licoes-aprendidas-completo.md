@@ -1711,3 +1711,7 @@ não se repita — não remover uma entrada aqui sem entender por que ela foi es
      de confiar no aviso (§9.22).
 
 ---
+
+154. (2026-12-02) Etiqueta excludente no Gmail não se garante com filtros: filtro marca MENSAGEM, a tela soma a CONVERSA. Um único dono (script) escolhe uma por prioridade e retira as outras; todo filtro por conteúdo (marketing) exclui `mailer-daemon`/`postmaster`. Caso: os filtros `Retorno/Não entregue`, `Atraso` e `Leitura` eram independentes e a mesma conversa ficava com duas das três; o filtro de marketing, por expressões no texto, marcou um aviso "Mensagem bloqueada" do mailer-daemon (a expressão exata que casou não foi identificada).
+155. (2026-12-02) Regra de texto em português: termo curto (só, tr, sem) leva fronteira própria, porque `\b` falha com acento e "solicitação" contém "so"+"licita". Antes de aceitar a contagem, ler exemplos reais por classe e comparar a proporção com o histórico. Medido na simulação de motivos: 64 e-mails como "só participa na licitação" contra 3 no histórico de 2026; os testes com frases inventadas passavam.
+156. (2026-12-02) Código numérico lido do texto livre confunde-se com marcador de lista: o texto simples do Gmail põe "1." sozinho numa linha. Número só vale se não houver o item seguinte depois; conferir contra e-mails reais quantas vezes o código disparou. Caso: um pedido de esclarecimentos com três perguntas numeradas virou negativa por "objeto"; era o único código em toda a Base_Respostas.

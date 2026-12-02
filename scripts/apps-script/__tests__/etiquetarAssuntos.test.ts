@@ -45,7 +45,7 @@ describe("etiquetarAssuntos — licitação", () => {
     expect(ler("Retificação - Pregão Eletrônico nº 30/2026", CAMARA)).toBe("Licitação/Alteração");
   });
 
-  it("aviso de leitura não conta", () => {
+  it("recibo de leitura da própria caixa não conta", () => {
     expect(ler("Lidas: Pregão Eletrônico nº 20/2026", CAMARA)).toBe("");
   });
 
@@ -71,10 +71,14 @@ describe("etiquetarAssuntos — demais", () => {
     (assunto) => expect(ler(assunto)).toBe(""),
   );
 
-  it("devolução vira Não entregue; atraso não", () => {
-    expect(ler("Delivery Status Notification (Failure)", "mailer-daemon@googlemail.com")).toBe("Retorno/Não entregue");
-    expect(ler("Delivery Status Notification (Delay)", "mailer-daemon@googlemail.com")).toBe("");
-  });
+  it.each([
+    ["Delivery Status Notification (Failure)", "mailer-daemon@googlemail.com", "Retorno/Não entregue"],
+    ["Delivery Status Notification (Delay)", "mailer-daemon@googlemail.com", "Retorno/Atraso"],
+    ["Delayed: Solicitação de Orçamento", "postmaster@empresa.test", "Retorno/Atraso"],
+    ["Entrega atrasada: Solicitação de Orçamento", "postmaster@empresa.test", "Retorno/Atraso"],
+    ["Lida: Solicitação de Orçamento", FORA, "Retorno/Leitura"],
+    ["Não lida: Solicitação de Orçamento", FORA, "Retorno/Leitura"],
+  ])("%s", (assunto, de, esperado) => expect(ler(assunto, de)).toBe(esperado));
 
   it("resume por etiqueta, ano e mês", () => {
     const r = c.asResumo_([["A", "2025-12"], ["A", "2026-01"], ["B", "2026-01"]]);
@@ -140,10 +144,38 @@ describe("etiquetarAssuntos — não entregue em conversa com resposta", () => {
     ["aviso de leitura", msg(FORA, "Lida: Solicitação de Orçamento")],
     ["resposta automática", msg(FORA, "Resposta automática: Solicitação de Orçamento")],
     ["mensagem da própria Câmara", msg(CAMARA)],
+    ["aviso de não leitura", msg(FORA, "Não lida: Solicitação de Orçamento")],
   ])("%s não é resposta do fornecedor", (_nome, outra) => {
     const r = rodar([devolucao, outra], [NAO]);
     expect(r.postas).toContain(NAO);
     expect(r.retiradas).toEqual([]);
+  });
+
+  const ATRASO = "Retorno/Atraso";
+  const LEITURA = "Retorno/Leitura";
+  const atraso = msg("mailer-daemon@googlemail.com", "Delivery Status Notification (Delay)");
+  const leitura = msg(FORA, "Lida: Solicitação de Orçamento");
+
+  it.each([
+    ["atraso + falha", [atraso, devolucao], NAO],
+    ["leitura + falha", [leitura, devolucao], NAO],
+    ["atraso + leitura", [atraso, leitura], LEITURA],
+    ["os três", [atraso, leitura, devolucao], NAO],
+    ["os três com resposta", [atraso, leitura, devolucao, msg(FORA)], LEITURA],
+  ])("%s: fica só uma de retorno", (_nome, mensagens, esperada) => {
+    const r = rodar(mensagens, [NAO, ATRASO, LEITURA]);
+    expect(r.postas).toEqual([esperada]);
+    expect(r.retiradas.sort()).toEqual([NAO, ATRASO, LEITURA].filter((n) => n !== esperada).sort());
+  });
+
+  it("sem aviso nem resposta, não mexe no que já está marcado", () => {
+    expect(rodar([msg(CAMARA)], [ATRASO, "Ruído - Marketing"]).retiradas).toEqual([]);
+  });
+
+  it("aviso do servidor tira a etiqueta de marketing", () => {
+    const r = rodar([devolucao], ["Ruído - Marketing"]);
+    expect(r.retiradas).toEqual(["Ruído - Marketing"]);
+    expect(r.postas).toEqual([NAO]);
   });
 
   it("na simulação só conta", () => {

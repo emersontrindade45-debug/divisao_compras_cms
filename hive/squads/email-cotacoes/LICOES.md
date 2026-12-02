@@ -26,3 +26,8 @@ Transversal no CLAUDE.md da raiz: §9.3 (o sistema não envia e-mail de cotaçã
 145. Auditoria que usa a própria saída como gabarito sempre fecha; o gabarito vem de outro caminho de leitura, e o relatório diz qual.
 146. Evento com data marcada: vale a última comunicação válida (retificação vence aviso); data anterior ao envio é suspeita; cruzar com PNCP/site oficial ANTES de entregar; o que só tem e-mail sai marcado "só e-mail".
 147. Classe que ninguém revisou não entra como número: entregar cada item com link do e-mail e resumo, separar "confirmado" de "revisar" com taxa medida; varrer o conjunto INTEIRO por senha/dado bancário antes de enviar a IA externa.
+
+## Etiquetas do Gmail
+154. Etiqueta excludente no Gmail não se garante com filtros: filtro marca MENSAGEM, a tela soma a CONVERSA. Um único dono (script) escolhe uma por prioridade e retira as outras; todo filtro por conteúdo (marketing) exclui `mailer-daemon`/`postmaster`.
+155. Regra de texto em português: termo curto (só, tr, sem) leva fronteira própria, porque `\b` falha com acento e "solicitação" contém "so"+"licita". Antes de aceitar a contagem, ler exemplos reais por classe e comparar a proporção com o histórico.
+156. Código numérico lido do texto livre confunde-se com marcador de lista: o texto simples do Gmail põe "1." sozinho numa linha. Número só vale se não houver o item seguinte depois; conferir contra e-mails reais quantas vezes o código disparou.
