@@ -610,3 +610,21 @@ describe("contextoDoFio_ e autorDoFio_", () => {
     expect(fioSrc.contexto(undefined as never)).toEqual([]);
   });
 });
+
+describe("provavelRecusa_ — frases que escaparam em dezembro", () => {
+  it.each([
+    "Agradeço o envio da oportunidade, entretanto deixaremos de apresentar orçamento.",
+    "Deixaremos de enviar proposta desta vez.",
+    "Informamos que os serviços descritos não guardam relação com os serviços prestados pela empresa.",
+    "O presente processo não se enquadra em nosso escopo de atuação.",
+  ])("reconhece: %s", (texto) => {
+    expect(provavelRecusa(texto)).toBe(true);
+  });
+
+  it.each([
+    "Não deixaremos de apresentar a proposta, enviamos amanhã.",
+    "O prazo informado não guarda relação com o do termo de referência?",
+  ])("não confunde com recusa: %s", (texto) => {
+    expect(provavelRecusa(texto)).toBe(false);
+  });
+});
