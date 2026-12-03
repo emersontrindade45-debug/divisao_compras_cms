@@ -288,14 +288,14 @@ function caLerFlow_(linhas) {
   var porId = {}, validas = 0;
   (linhas || []).forEach(function (l) {
     var resposta = String(l[3] || "").toUpperCase();
-    var tipo = /TIPO_(ORCAMENTO|NEGATIVA|DUVIDA|CONFIRMACAO|AUTOMATICA|PROPAGANDA|OUTRO)/.exec(resposta);
+    var tipo = /TIPO_(ORCAMENTO|NEGATIVA|DUVIDA|CONFIRMACAO|AUTOMATICA|PROPAGANDA|MARKETING|OUTRO)/.exec(resposta);
     if (!tipo) return;
     validas++;
     var id = String(l[4] || "").trim();
     if (!id) return;
     var motivo = /MOTIVO_([A-Z]+)/.exec(resposta), tema = /TEMA_([A-Z]+)/.exec(resposta);
     porId[id] = {
-      tipo: tipo[1].toLowerCase(),
+      tipo: tipo[1] === "MARKETING" ? "propaganda" : tipo[1].toLowerCase(),
       motivo: motivo && CA_FLOW_MOTIVO[motivo[1]] ? CA_FLOW_MOTIVO[motivo[1]] : "",
       tema: tema && CA_FLOW_TEMA[tema[1]] ? CA_FLOW_TEMA[tema[1]] : "",
     };

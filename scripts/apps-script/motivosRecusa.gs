@@ -6,11 +6,13 @@
  *
  * USO: 1) `cotacoesMotivosSimular` até o log dizer COMPLETO: mostra a contagem e exemplos, não grava na planilha;
  *      2) conferir os exemplos; 3) `cotacoesMotivosGravar` até COMPLETO: grava e refaz o Resumo.
+ * Depois de MUDAR uma regra: `cotacoesMotivosReler` até COMPLETO (relê tudo e acrescenta só o que mudou).
  */
 
 var CA_ABA_MOTIVOS = "Base_Motivos";
 var CA_COL_MOTIVOS = ["mensagemId", "classeRegra", "motivo"];
 var CA_PROP_MOTIVOS_SIM = "COTACOES_MOTIVOS_SIMULACAO";
+var CA_PROP_MOTIVOS_RELER = "COTACOES_MOTIVOS_RELEITURA";
 
 // PURE-BEGIN
 // A ordem vale: o motivo mais específico vem antes ("não trabalhamos com órgãos públicos" não é objeto).
@@ -53,7 +55,7 @@ function caReler_(linha) {
   };
 }
 
-function caRodarMotivos_(simular) {
+function caRodarMotivos_(simular, reler) {
   if (!contaCerta_()) { Logger.log("CONTA ERRADA: " + contaEfetiva_() + " — esperado " + CAIXA_ESPERADA); return; }
   var trava = LockService.getScriptLock();
   if (!trava.tryLock(5000)) { Logger.log("Outra execução em andamento; esta foi pulada."); return; }
@@ -66,13 +68,14 @@ function caRodarMotivos_(simular) {
     if (simular) estado = JSON.parse(props.getProperty(CA_PROP_MOTIVOS_SIM) || JSON.stringify(estado));
     else gravadas = caLerMotivos_(planilha);
     var linhas = [], exemplos = {};
-    var i = simular ? estado.posicao : 0;
+    var i = simular ? estado.posicao : reler ? Number(props.getProperty(CA_PROP_MOTIVOS_RELER) || 0) : 0;
     for (; i < humanas.length && Date.now() - inicio < CA_ORCAMENTO_MS; i++) {
       var l = humanas[i], id = String(l[0]);
-      if (gravadas[id]) continue;
+      var antes = gravadas[id];
+      if (antes && !reler) continue;
       var lido;
       try { lido = caReler_(l); } catch (e) { estado.falhas++; continue; } // apagada ou indisponível: fica como estava
-      linhas.push([id, lido.classeRegra, lido.motivo]);
+      if (!antes || antes.classeRegra !== lido.classeRegra || antes.motivo !== lido.motivo) linhas.push([id, lido.classeRegra, lido.motivo]);
       if (lido.classeRegra === "recusa" && String(l[9]) !== "recusa") estado.viraramRecusa++;
       if (lido.classeRegra !== "recusa" && String(l[9]) === "recusa") estado.deixaramDeSerRecusa++;
       var c = caClasseFinal_({ classeRegra: lido.classeRegra, codigo: String(l[10]), motivoTexto: lido.motivo }, flow[id] || null);
@@ -89,6 +92,9 @@ function caRodarMotivos_(simular) {
     } else {
       caAnexar_(lvAba_(planilha, CA_ABA_MOTIVOS, CA_COL_MOTIVOS), linhas, [1]);
       if (fim) caDerivar_(planilha, {}, false, caFornecedores_({}));
+      // A posição só avança depois da gravação.
+      if (reler && fim) props.deleteProperty(CA_PROP_MOTIVOS_RELER);
+      else if (reler) props.setProperty(CA_PROP_MOTIVOS_RELER, String(i));
     }
     Object.keys(exemplos).forEach(function (m) { Logger.log(m + ": " + exemplos[m].join(" || ")); });
     Logger.log((simular ? "SIMULAÇÃO (nada gravado na planilha). " : "GRAVAÇÃO. ") + "Respostas lidas: " + i + " de " + humanas.length +
@@ -105,3 +111,6 @@ function cotacoesMotivosSimular() { caRodarMotivos_(true); }
 
 /** Grava os motivos e refaz o Resumo. Rode até COMPLETO. */
 function cotacoesMotivosGravar() { caRodarMotivos_(false); }
+
+/** Relê TODAS as respostas com as regras atuais e grava o que mudou. Rode até COMPLETO. */
+function cotacoesMotivosReler() { caRodarMotivos_(false, true); }

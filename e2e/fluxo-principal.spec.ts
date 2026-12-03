@@ -3,7 +3,8 @@ import { test, expect } from "@playwright/test";
 test.describe("fluxo principal", () => {
   test("dashboard carrega métricas", async ({ page }) => {
     await page.goto("/dashboard");
-    await expect(page.getByRole("heading", { name: /dashboard/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /painel da divisão/i })).toBeVisible();
+    await page.goto("/dashboard?aba=pendencias&plataforma=1");
     await expect(page.getByText(/processos em andamento/i)).toBeVisible();
   });
 
@@ -50,7 +51,7 @@ test.describe("fluxo principal", () => {
     });
     const page = await ctx.newPage();
     await page.goto("/dashboard");
-    await expect(page.getByRole("heading", { name: /dashboard/i })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /painel da divisão/i })).toBeVisible();
     await ctx.close();
   });
 

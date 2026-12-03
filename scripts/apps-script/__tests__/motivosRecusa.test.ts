@@ -5,12 +5,12 @@ const CAIXA = "compras@camarasantos.sp.gov.br";
 const ID_FORN = "1FornecedoresFalsaAbCdEfGhIjKlMnOpQrStUvWxYz";
 
 interface Projeto {
-  cotacoesSincronizar: () => void; cotacoesMotivosSimular: () => void; cotacoesMotivosGravar: () => void;
+  cotacoesSincronizar: () => void; cotacoesMotivosSimular: () => void; cotacoesMotivosGravar: () => void; cotacoesMotivosReler: () => void;
   caMotivoDoTexto_: (t: string) => string; provavelRecusa_: (t: string) => boolean;
   caClasseFinal_: (r: { classeRegra: string; codigo: string; motivoTexto?: string }, f: { tipo: string; motivo: string; tema: string } | null) => { classe: string; detalhe: string };
   mcDataPorExtenso_: (v: string) => Date | null;
 }
-const NOMES = ["cotacoesSincronizar", "cotacoesMotivosSimular", "cotacoesMotivosGravar", "caMotivoDoTexto_", "provavelRecusa_", "caClasseFinal_", "mcDataPorExtenso_"];
+const NOMES = ["cotacoesSincronizar", "cotacoesMotivosSimular", "cotacoesMotivosGravar", "cotacoesMotivosReler", "caMotivoDoTexto_", "provavelRecusa_", "caClasseFinal_", "mcDataPorExtenso_"];
 
 let google: GoogleFalso;
 let projeto: Projeto;
@@ -101,6 +101,20 @@ describe("registro e histórico", () => {
     projeto.cotacoesMotivosGravar();
     projeto.cotacoesMotivosGravar();
     expect(metricas().aba("Base_Motivos").linhas()).toEqual([["m2", "recusa", "objeto"]]);
+    expect(motivoDaConsulta()).toBe("objeto");
+  });
+});
+
+describe("releitura com regra nova", () => {
+  it("corrige o que estava gravado e não repete linha", () => {
+    projeto.cotacoesSincronizar();
+    const base = metricas().aba("Base_Motivos");
+    base.celulas[1] = ["m2", "outra", ""]; // como se a regra antiga não tivesse reconhecido
+    projeto.cotacoesMotivosGravar();
+    expect(base.linhas()).toEqual([["m2", "outra", ""]]);
+    projeto.cotacoesMotivosReler();
+    projeto.cotacoesMotivosReler();
+    expect(base.linhas()).toEqual([["m2", "outra", ""], ["m2", "recusa", "objeto"]]);
     expect(motivoDaConsulta()).toBe("objeto");
   });
 });

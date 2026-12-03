@@ -102,7 +102,8 @@ describe("etiquetarAssuntos — não entregue em conversa com resposta", () => {
   });
   const devolucao = msg("mailer-daemon@googlemail.com", "Delivery Status Notification (Failure)");
 
-  function rodar(mensagens: ReturnType<typeof msg>[], etiquetas: string[] = [], simular = false) {
+  function rodar(mensagens: ReturnType<typeof msg>[], etiquetas: string[] = [], simular = false, naEntrada = true) {
+    let arquivou = 0;
     const postas: string[] = [];
     const retiradas: string[] = [];
     Object.assign(contexto, {
@@ -115,12 +116,17 @@ describe("etiquetarAssuntos — não entregue em conversa com resposta", () => {
         }),
       },
     });
-    const estado = { registrados: {}, novas: [] as unknown[], contagem: {}, exemplos: {}, marcadores: {}, retiradas: 0 };
+    const estado = { registrados: {}, novas: [] as unknown[], contagem: {}, exemplos: {}, marcadores: {}, retiradas: 0, arquivadas: 0 };
     (contexto as unknown as { asProcessar_: (c: unknown, e: unknown) => void }).asProcessar_(
-      { getLabels: () => etiquetas.map((n) => ({ getName: () => n })), getMessages: () => mensagens },
+      {
+        getLabels: () => etiquetas.map((n) => ({ getName: () => n })),
+        getMessages: () => mensagens,
+        isInInbox: () => naEntrada,
+        moveToArchive: () => arquivou++,
+      },
       estado,
     );
-    return { postas, retiradas, estado };
+    return { postas, retiradas, estado, arquivou };
   }
 
   it("sem resposta, marca a conversa", () => {
@@ -129,15 +135,17 @@ describe("etiquetarAssuntos — não entregue em conversa com resposta", () => {
     expect(r.retiradas).toEqual([]);
   });
 
-  it("com resposta, não marca, mas conta a devolução", () => {
+  it("com resposta, não marca a conversa inteira (o filtro marca só o aviso), mas conta", () => {
     const r = rodar([msg(CAMARA), devolucao, msg(FORA)]);
     expect(r.postas).not.toContain(NAO);
     expect(r.estado.novas.map((l) => (l as string[])[3])).toContain(NAO);
   });
 
-  it("resposta que chega depois retira a etiqueta, e só ela", () => {
-    const r = rodar([devolucao, msg(FORA)], [NAO, "Recusa"]);
-    expect(r.retiradas).toEqual([NAO]);
+  it.each([
+    ["com a devolução no período", [devolucao, msg(FORA)]],
+    ["posta pelo filtro, sem devolução no período", [msg(FORA)]],
+  ])("conversa com resposta nunca perde a etiqueta de não entregue: %s", (_nome, mensagens) => {
+    expect(rodar(mensagens, [NAO, "Recusa"]).retiradas).toEqual([]);
   });
 
   it.each([
@@ -161,11 +169,89 @@ describe("etiquetarAssuntos — não entregue em conversa com resposta", () => {
     ["leitura + falha", [leitura, devolucao], NAO],
     ["atraso + leitura", [atraso, leitura], LEITURA],
     ["os três", [atraso, leitura, devolucao], NAO],
-    ["os três com resposta", [atraso, leitura, devolucao, msg(FORA)], LEITURA],
   ])("%s: fica só uma de retorno", (_nome, mensagens, esperada) => {
     const r = rodar(mensagens, [NAO, ATRASO, LEITURA]);
     expect(r.postas).toEqual([esperada]);
-    expect(r.retiradas.sort()).toEqual([NAO, ATRASO, LEITURA].filter((n) => n !== esperada).sort());
+    // "Não entregue" é do filtro do Gmail: o script nunca retira.
+    expect(r.retiradas.sort()).toEqual([ATRASO, LEITURA].filter((n) => n !== esperada).sort());
+  });
+
+  it("com resposta do fornecedor (recusa), saem leitura e atraso, fica não entregue", () => {
+    const recusa = msg(FORA, "RES: Solicitação de Orçamento");
+    const r = rodar([msg(CAMARA), atraso, leitura, devolucao, recusa], [NAO, ATRASO, LEITURA, "Recusa"]);
+    expect(r.postas).toEqual([]);
+    expect(r.retiradas.sort()).toEqual([ATRASO, LEITURA].sort());
+    expect(r.estado.novas.map((l) => (l as string[])[3])).toContain(LEITURA);
+    expect(r.arquivou).toBe(0);
+  });
+
+  const NOSSA = "Divisão <compras@camarasantos.sp.gov.br>";
+
+  it.each([
+    ["só o aviso de leitura", [leitura]],
+    ["o nosso envio e o aviso de leitura", [msg(NOSSA, "Solicitação de Orçamento"), leitura]],
+  ])("arquiva: %s", (_nome, mensagens) => {
+    const r = rodar(mensagens);
+    expect(r.postas).toEqual([LEITURA]);
+    expect(r.arquivou).toBe(1);
+    expect(r.estado.arquivadas).toBe(1);
+  });
+
+  it.each([
+    ["resposta do fornecedor", [leitura, msg(FORA)]],
+    ["mensagem de outro setor da Câmara", [leitura, msg("outro.setor@camarasantos.sp.gov.br", "Re: Solicitação")]],
+    ["confirmação automática de recebimento", [leitura, msg(FORA, "Recebemos sua mensagem")]],
+    ["devolução em conversa com resposta", [devolucao, msg(FORA)]],
+    ["só o nosso envio", [msg(NOSSA, "Solicitação de Orçamento")]],
+    ["só o nosso aviso de leitura", [msg(NOSSA, "Lidas: Solicitação de Orçamento")]],
+  ])("não arquiva: %s", (_nome, mensagens) => {
+    expect(rodar(mensagens).arquivou).toBe(0);
+  });
+
+  const AUSENCIA = "Retorno/Ausência";
+  const ausencia = msg(FORA, "Resposta automática: Solicitação de Orçamento");
+
+  it.each([
+    ["só a devolução", [devolucao], [NAO]],
+    ["o nosso envio e o atraso", [msg(NOSSA, "Solicitação de Orçamento"), atraso], [ATRASO]],
+    ["só a resposta de ausência", [msg(NOSSA, "Solicitação de Orçamento"), ausencia], [AUSENCIA]],
+    ["out of office", [msg(FORA, "Out of Office: Solicitação")], [AUSENCIA]],
+    ["devolução e ausência", [devolucao, ausencia], [NAO, AUSENCIA]],
+  ])("arquiva e etiqueta: %s", (_nome, mensagens, etiquetas) => {
+    const r = rodar(mensagens);
+    expect(r.postas.filter((n) => n !== "Retorno").sort()).toEqual([...etiquetas].sort());
+    expect(r.arquivou).toBe(1);
+  });
+
+  const contadas = (r: ReturnType<typeof rodar>) => r.estado.novas.map((l) => (l as string[])[3]);
+
+  it.each([
+    ["sozinha", [ausencia]],
+    ["junto de resposta do fornecedor", [ausencia, msg(FORA)]],
+  ])("conta a ausência %s", (_nome, mensagens) => {
+    expect(contadas(rodar(mensagens))).toEqual([AUSENCIA]);
+  });
+
+  it("não conta ausência de dentro da Câmara", () => {
+    expect(contadas(rodar([msg(CAMARA, "Resposta automática: Solicitação")]))).toEqual([]);
+  });
+
+  it("ausência junto de resposta do fornecedor fica na entrada", () => {
+    const r = rodar([ausencia, msg(FORA)]);
+    expect(r.arquivou).toBe(0);
+    expect(r.postas).toEqual([]);
+  });
+
+  it("na simulação conta o que arquivaria, sem arquivar", () => {
+    const r = rodar([leitura], [], true);
+    expect(r.arquivou).toBe(0);
+    expect(r.estado.arquivadas).toBe(1);
+  });
+
+  it("conversa já arquivada não é contada de novo", () => {
+    const r = rodar([leitura], [LEITURA], false, false);
+    expect(r.arquivou).toBe(0);
+    expect(r.estado.arquivadas).toBe(0);
   });
 
   it("sem aviso nem resposta, não mexe no que já está marcado", () => {
@@ -179,7 +265,7 @@ describe("etiquetarAssuntos — não entregue em conversa com resposta", () => {
   });
 
   it("na simulação só conta", () => {
-    const r = rodar([devolucao, msg(FORA)], [NAO], true);
+    const r = rodar([leitura, msg(FORA)], [LEITURA], true);
     expect(r.retiradas).toEqual([]);
     expect(r.estado.retiradas).toBe(1);
   });

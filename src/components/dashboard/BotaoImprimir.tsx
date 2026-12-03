@@ -3,7 +3,7 @@
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-/** Imprime a página; o estilo de impressão (A4) esconde menus, filtros, gráficos e a tabela completa. */
+/** Imprime a tela atual do painel; menus e filtros ficam fora do papel. */
 export function BotaoImprimir() {
   return (
     <Button type="button" variant="outline" size="sm" onClick={() => window.print()}>

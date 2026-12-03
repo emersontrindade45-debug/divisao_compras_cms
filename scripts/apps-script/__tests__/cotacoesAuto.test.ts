@@ -200,6 +200,16 @@ describe("caLigarPorCnpj_", () => {
 });
 
 describe("flow (Gemini)", () => {
+  it("caLerFlow_ lê TIPO_MARKETING (nome usado no comando do flow) como propaganda", () => {
+    const r = ca.caLerFlow_([
+      ["01/12", "a@x", "RE: ...", "TIPO_MARKETING", "m1"],
+      ["01/12", "b@x", "RE: ...", "TIPO_PROPAGANDA", "m2"],
+    ]);
+    expect(r.validas).toBe(2);
+    expect(r.porId.m1.tipo).toBe("propaganda");
+    expect(r.porId.m2.tipo).toBe("propaganda");
+  });
+
   it("caLerFlow_ lê tipo, motivo e tema; ignora linha sem código ou sem id", () => {
     const r = ca.caLerFlow_([
       ["01/12", "a@x", "RE: ...", "TIPO_NEGATIVA MOTIVO_REGIAO", "m1"],

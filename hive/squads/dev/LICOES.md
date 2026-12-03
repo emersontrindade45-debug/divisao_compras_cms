@@ -45,3 +45,4 @@ Regras transversais (testes de ausência, mutação, "deploy verde") ficam no CL
 106. Mock de `fetch` precisa rejeitar no `abort` do `AbortSignal`; senão todo teste de prazo parece inerte. Teste calibrado em ms: recalcular a janela ao mexer no teto.
 138. Backup para mutação: `git add` antes e `git checkout -- <arquivo>` depois; nunca `cp` para `/tmp` por nome-base. Conferir `git diff --stat`.
 139. Teste de regra de seleção/diversidade precisa de DUAS candidatas da mesma classe empatadas no topo; senão a mutação sobrevive.
+159. O estilo de impressão do app esconde todo `<header>` (barra do topo). Dentro de página ou quadro use `div`; mudança de tela imprimível se confere com `emulateMedia({ media: "print" })` e olhando a imagem.

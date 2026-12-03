@@ -10,7 +10,7 @@ export interface PendenciasDaFilaProps {
 
 const n = (x: number) => x.toLocaleString("pt-BR");
 
-/** Ao lado de "O que mudou": o que está parado esperando a Divisão decidir ou atribuir. Todas vêm do banco. */
+/** O que está parado esperando a Divisão decidir ou atribuir. Todas vêm do banco. */
 export function PendenciasDaFila(p: PendenciasDaFilaProps) {
   const itens: { id: string; total: number; texto: string; href?: string }[] = [
     {

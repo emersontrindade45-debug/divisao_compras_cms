@@ -1,0 +1,90 @@
+import Link from "next/link";
+import type { ResumoLicitacoes } from "@/lib/domain/painel/licitacoes";
+import type { ResumoPedidos } from "@/lib/domain/painel/pedidos";
+import type { ResumoProcessos } from "@/lib/domain/painel/processos";
+import type { EstadoPeriodo } from "@/lib/domain/painel/periodo";
+import type { Fonte } from "@/lib/indicadores/painelDivisao";
+import { cn } from "@/lib/utils";
+import { num, pct } from "../formato";
+import { Areas } from "../graficos";
+import { Delta, Grade, Indisponivel, Intro } from "../pecas";
+import { Quadro } from "../Quadro";
+import { endereco, type Aba } from "../rotas";
+import { AVISO_METODO, QuadroDesfechos, QuadroFunil } from "./compartilhado";
+
+function Etapa({ href, passo, valor, oque, extras, ver, alerta, children }: {
+  href: string; passo: string; valor: string; oque: string; extras: [string, string][]; ver: string;
+  alerta?: boolean; children?: React.ReactNode;
+}) {
+  return (
+    <Link href={href} className={cn("flex flex-col items-start gap-0.5 rounded-lg border border-t-4 bg-card px-4 py-3 hover:border-primary", alerta ? "border-t-warning" : "border-t-primary")}>
+      <span className="text-sm font-semibold">{passo}</span>
+      <b className="text-6xl font-bold tabular-nums">{valor}</b>
+      <span className="text-sm">{oque}</span>
+      {extras.map(([n, r]) => (
+        <span key={r} className="flex items-baseline gap-1.5 text-[13px] text-muted-foreground">
+          <strong className="text-xl font-bold text-foreground tabular-nums">{n}</strong> {r}
+        </span>
+      ))}
+      {children}
+      <span className="mt-auto pt-2 text-[13px] font-semibold text-primary">{ver} →</span>
+    </Link>
+  );
+}
+
+export function TelaResumo({ estado, processos, pedidos, licitacoes, cobrar }: {
+  estado: EstadoPeriodo;
+  processos: Fonte<{ resumo: ResumoProcessos }>;
+  pedidos: Fonte<{ resumo: ResumoPedidos }>;
+  licitacoes: Fonte<{ resumo: ResumoLicitacoes }>;
+  cobrar: { parados: number | null; semResposta: number | null };
+}) {
+  const ir = (aba: Aba) => endereco(aba, estado);
+  const indisponivel = (passo: string, aba: Aba) => (
+    <Etapa href={ir(aba)} passo={passo} valor="–" oque="indisponível agora" extras={[]} ver="Ver o motivo" />
+  );
+  const p = processos.estado === "ok" ? processos.resumo : null;
+  const c = pedidos.estado === "ok" ? pedidos.resumo : null;
+  const l = licitacoes.estado === "ok" ? licitacoes.resumo : null;
+  return (
+    <>
+      <Intro titulo="Como está a Divisão de Compras">
+        <p>Clique em um quadro para ver detalhes.</p>
+        {c?.mudouMetodo && <p>{AVISO_METODO}</p>}
+      </Intro>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {p ? (
+          <Etapa href={ir("processos")} passo="1 · Processos que chegaram" valor={num(p.atual.processos)} oque="processos no período" extras={[[pct(p.atual.taxa), "voltaram"]]} ver="Ver os processos">
+            <Delta atual={p.atual.processos} anterior={p.anterior?.processos} />
+          </Etapa>
+        ) : indisponivel("1 · Processos que chegaram", "processos")}
+        {c ? (
+          <Etapa href={ir("pedidos")} passo="2 · Pedidos a fornecedores" valor={num(c.atual.total)} oque="pedidos de orçamento" extras={[[pct(c.atual.taxa), "responderam"], [num(c.atual.orcamentos), "orçamentos"]]} ver="Ver os fornecedores">
+            <Delta atual={c.atual.total} anterior={c.anterior?.total} />
+          </Etapa>
+        ) : indisponivel("2 · Pedidos a fornecedores", "pedidos")}
+        {l ? (
+          <Etapa href={ir("licitacoes")} passo="3 · Licitações" valor={num(l.atual.novas)} oque="licitações novas" extras={[[num(l.atual.alteracoes), "alterações"], [num(l.atual.esclarecimentos), "dúvidas ou impugnações"]]} ver="Ver as licitações">
+            <Delta atual={l.atual.novas} anterior={l.anterior?.novas} />
+          </Etapa>
+        ) : indisponivel("3 · Licitações", "licitacoes")}
+        <Etapa href={ir("pendencias")} alerta passo="O que cobrar hoje" valor={cobrar.parados === null ? "–" : num(cobrar.parados)} oque="processos parados +5 dias úteis" extras={[[cobrar.semResposta === null ? "–" : num(cobrar.semResposta), "fornecedores sem resposta"]]} ver="Ver a lista">
+          <span className="text-xs text-muted-foreground">Situação de hoje</span>
+        </Etapa>
+      </div>
+      {processos.estado !== "ok" && <Indisponivel oque="Processos" fonte={processos} />}
+      {pedidos.estado !== "ok" && <Indisponivel oque="Pedidos" fonte={pedidos} />}
+      {licitacoes.estado !== "ok" && <Indisponivel oque="Licitações" fonte={licitacoes} />}
+      <Grade>
+        {p && (
+          <Quadro titulo="Movimento de processos na Divisão" explica={`Passagens por ${p.passo}; laranja = voltas`} largo
+            tabela={{ colunas: ["Período", "Todas as passagens", "Voltas além do normal"], linhas: p.serie.map((s) => [s.rotulo, s.passagens, s.voltas]) }}>
+            <Areas dados={p.serie} series={[{ campo: "passagens", rotulo: "Todas as passagens", cor: 0 }, { campo: "voltas", rotulo: "Voltas além do normal", cor: 1 }]} />
+          </Quadro>
+        )}
+        {c && <QuadroFunil resumo={c} />}
+        {c && <QuadroDesfechos resumo={c} />}
+      </Grade>
+    </>
+  );
+}
