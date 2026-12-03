@@ -9,8 +9,9 @@ interface Projeto {
   caMotivoDoTexto_: (t: string) => string; provavelRecusa_: (t: string) => boolean;
   caClasseFinal_: (r: { classeRegra: string; codigo: string; motivoTexto?: string }, f: { tipo: string; motivo: string; tema: string } | null) => { classe: string; detalhe: string };
   mcDataPorExtenso_: (v: string) => Date | null;
+  caTemaDoTexto_: (t: string) => string; caDetalheDoTexto_: (c: string, t: string) => string;
 }
-const NOMES = ["cotacoesSincronizar", "cotacoesMotivosSimular", "cotacoesMotivosGravar", "cotacoesMotivosReler", "caMotivoDoTexto_", "provavelRecusa_", "caClasseFinal_", "mcDataPorExtenso_"];
+const NOMES = ["cotacoesSincronizar", "cotacoesMotivosSimular", "cotacoesMotivosGravar", "cotacoesMotivosReler", "caMotivoDoTexto_", "provavelRecusa_", "caClasseFinal_", "mcDataPorExtenso_", "caTemaDoTexto_", "caDetalheDoTexto_"];
 
 let google: GoogleFalso;
 let projeto: Projeto;
@@ -35,6 +36,34 @@ afterEach(() => { vi.useRealTimers(); });
 const metricas = () => google.planilhas.get(google.propriedades.get("COTACOES_METRICAS_ID")!)!;
 const motivoDaConsulta = () => metricas().aba("Consultas").linhas()[0][11];
 const ultimo = () => google.registros[google.registros.length - 1];
+
+describe("assunto da dúvida", () => {
+  it.each([
+    ["É possível agendar uma visita técnica?", "visita"],
+    ["Bom dia, tem alguma novidade sobre a proposta?", "cobranca"],
+    ["Vocês receberam o nosso orçamento?", "cobranca"],
+    ["Trata-se de compra direta ou licitação?", "finalidade"],
+    ["Seria apenas pesquisa de preço?", "finalidade"],
+    ["Até quando posso enviar?", "prazo_envio"],
+    ["Precisam de alguma certidão junto?", "prazo_envio"],
+    ["Qual a quantidade e a marca desejada?", "objeto_tr"],
+    ["Poderia enviar o termo de referência?", "objeto_tr"],
+    ["Pode me ligar?", ""],
+    ["Ok?\n\nAtenciosamente\nEmpresa - materiais e visitas", ""],
+  ])("%s → %s", (texto, tema) => expect(projeto.caTemaDoTexto_(texto)).toBe(tema));
+
+  it("na dúvida guarda o assunto; na recusa, o motivo", () => {
+    expect(projeto.caDetalheDoTexto_("duvida", "Qual a quantidade?")).toBe("objeto_tr");
+    expect(projeto.caDetalheDoTexto_("recusa", "Não atendemos a sua região.")).toBe("regiao");
+  });
+
+  it("o assunto do flow vale sobre o do texto; motivo de recusa antigo não vira assunto", () => {
+    const r = (motivoTexto: string) => ({ classeRegra: "duvida", codigo: "", motivoTexto });
+    expect(projeto.caClasseFinal_(r("objeto_tr"), { tipo: "duvida", motivo: "", tema: "visita" }).detalhe).toBe("visita");
+    expect(projeto.caClasseFinal_(r("objeto_tr"), null).detalhe).toBe("objeto_tr");
+    expect(projeto.caClasseFinal_(r("momento"), null).detalhe).toBe("");
+  });
+});
 
 describe("caMotivoDoTexto_", () => {
   it.each([

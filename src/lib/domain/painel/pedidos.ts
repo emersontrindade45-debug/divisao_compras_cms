@@ -3,7 +3,7 @@
  * diante, da aba "Consultas" (uma linha por destinatário), agrupada aqui.
  */
 import {
-  baldes, contar, dentro, isoDeDataBr, isoDoDia, numeroDoDia, percentual, temAnterior,
+  baldes, dentro, isoDeDataBr, isoDoDia, numeroDoDia, percentual, temAnterior,
   type Faixa, type Periodo,
 } from "./periodo";
 
@@ -31,14 +31,6 @@ const DA_CONSULTA: Record<string, Desfecho> = {
   sem_resposta: "sem_resposta", endereco_errado: "nao_chegou", devolvido_outro: "nao_chegou",
 };
 
-export const SEM_MOTIVO = "Sem motivo identificado";
-
-const MOTIVOS: Record<string, string> = {
-  objeto: "Não trabalha com o item", momento: "Não pode neste momento", regiao: "Não atende a região",
-  orgao_publico: "Não vende a órgão público", tr_condicao: "Condição do termo de referência",
-  so_licitacao: "Só participa na licitação",
-};
-
 // Mesma lista de `MC_GENERICOS` (metricasCentral.gs): nesses provedores o domínio não identifica a empresa.
 const PROVEDORES_GRATUITOS = new Set([
   "gmail.com", "hotmail.com", "outlook.com", "yahoo.com.br", "yahoo.com", "uol.com.br", "bol.com.br",
@@ -62,8 +54,6 @@ export interface Pedido {
   /** Nome ou, na falta dele, o endereço; null no histórico. */
   nome: string | null;
   desfecho: Desfecho;
-  /** Só em recusas de 2026 em diante. */
-  motivo: string | null;
 }
 
 export interface DadosPedidos {
@@ -93,7 +83,7 @@ export function juntarPedidos(historico: string[][], consultas: string[][]): Lei
   const h = colunas(historico, "Hist_Pedidos", ["fornecedor", "data do 1º pedido", "desfecho"] as const);
   if (!h.ok) return h;
   const c = colunas(consultas, "Consultas", [
-    "Nº do Processo", "E-mail", "Data Contato", "Desfecho (detalhado)", "Motivo / Tema", "Fornecedor",
+    "Nº do Processo", "E-mail", "Data Contato", "Desfecho (detalhado)", "Fornecedor",
     "E-mail enviado (link)",
   ] as const);
   if (!c.ok) return c;
@@ -105,7 +95,7 @@ export function juntarPedidos(historico: string[][], consultas: string[][]): Lei
     const desfecho = DO_HISTORICO[l.desfecho.toLowerCase()];
     if (!data || !desfecho) descartadas++;
     else if (data.slice(0, 4) < ANO_DA_CONSULTA) {
-      pedidos.push({ data, fornecedor: l.fornecedor.toLowerCase(), nome: null, desfecho, motivo: null });
+      pedidos.push({ data, fornecedor: l.fornecedor.toLowerCase(), nome: null, desfecho });
     }
   }
 
@@ -121,15 +111,13 @@ export function juntarPedidos(historico: string[][], consultas: string[][]): Lei
     if (data.slice(0, 4) < ANO_DA_CONSULTA) continue; // já está no histórico
     const fornecedor = chaveDoFornecedor(email);
     const chave = `${l["Nº do Processo"] || `envio ${l["E-mail enviado (link)"]}`}|${fornecedor}`;
-    const motivo = desfecho === "recusa" ? (MOTIVOS[l["Motivo / Tema"]] ?? null) : null;
     const atual = unidades.get(chave);
     if (!atual) {
-      unidades.set(chave, { data, fornecedor, nome: l.Fornecedor || email, desfecho, motivo });
+      unidades.set(chave, { data, fornecedor, nome: l.Fornecedor || email, desfecho });
       continue;
     }
     if (data < atual.data) atual.data = data;
     if (prioridade(desfecho) < prioridade(atual.desfecho)) atual.desfecho = desfecho;
-    atual.motivo ??= motivo;
   }
   pedidos.push(...unidades.values());
   pedidos.sort((a, b) => a.data.localeCompare(b.data));
@@ -166,10 +154,6 @@ export function resumirPedidos(dados: DadosPedidos, periodo: Periodo) {
       const n = (d: Desfecho) => l.filter((p) => p.desfecho === d).length;
       return { rotulo: f.rotulo, orcamento: n("orcamento"), recusa: n("recusa"), duvida: n("duvida") };
     }),
-    motivos: contar(
-      lista.filter((p) => p.desfecho === "recusa" && p.data.slice(0, 4) >= ANO_DA_CONSULTA),
-      (p) => p.motivo ?? SEM_MOTIVO,
-    ),
   };
 }
 

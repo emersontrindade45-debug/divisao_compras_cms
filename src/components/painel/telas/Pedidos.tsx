@@ -1,12 +1,43 @@
+import type { resumirMotivos } from "@/lib/domain/painel/motivos";
 import type { ResumoPedidos } from "@/lib/domain/painel/pedidos";
 import type { ResultadoOrcamentos } from "@/lib/indicadores/fornecedores";
+import type { Fonte } from "@/lib/indicadores/painelDivisao";
 import { num, pct } from "../formato";
 import { Barras, Deitadas } from "../graficos";
 import { Delta, Grade, Indisponivel, Intro, Numero, Numeros, Vazio } from "../pecas";
 import { Quadro } from "../Quadro";
 import { AVISO_METODO, QuadroDesfechos, QuadroFunil } from "./compartilhado";
 
-export function TelaPedidos({ resumo: r, orcamentos }: { resumo: ResumoPedidos; orcamentos: ResultadoOrcamentos }) {
+type Motivos = Fonte<{ resumo: ReturnType<typeof resumirMotivos> }>;
+
+function QuadroMotivo({ titulo, explica, total, oque, itens, mesesInteiros, cor }: {
+  titulo: string; explica: string; total: number; oque: string; itens: { rotulo: string; valor: number }[]; mesesInteiros: string | null; cor: number;
+}) {
+  return (
+    <Quadro titulo={titulo} explica={mesesInteiros ? `Conta por mês: mostra ${mesesInteiros}` : explica}
+      tabela={{ colunas: ["Motivo ou assunto", "E-mails"], linhas: itens.map((i) => [i.rotulo, i.valor]) }}>
+      {total ? (
+        <>
+          <p className="text-sm"><b className="text-3xl font-bold tabular-nums">{num(total)}</b> {oque}</p>
+          {itens.length ? <Deitadas dados={itens} cor={cor} /> : <p className="text-sm text-muted-foreground">Assunto ainda não identificado nestes e-mails.</p>}
+        </>
+      ) : <Vazio />}
+    </Quadro>
+  );
+}
+
+function QuadrosMotivos({ motivos }: { motivos: Motivos }) {
+  if (motivos.estado !== "ok") return <div className="lg:col-span-2"><Indisponivel oque="Motivos e dúvidas" fonte={motivos} /></div>;
+  const m = motivos.resumo;
+  return (
+    <>
+      <QuadroMotivo titulo="Por que os fornecedores recusam" explica="E-mails recebidos, um motivo por recusa" total={m.recusas} oque="e-mails de recusa" itens={m.motivos} mesesInteiros={m.mesesInteiros} cor={1} />
+      <QuadroMotivo titulo="Sobre o que os fornecedores perguntam" explica="E-mails recebidos, que podem ter mais de um assunto" total={m.duvidas} oque="e-mails com dúvida" itens={m.temas} mesesInteiros={m.mesesInteiros} cor={3} />
+    </>
+  );
+}
+
+export function TelaPedidos({ resumo: r, motivos, orcamentos }: { resumo: ResumoPedidos; motivos: Motivos; orcamentos: ResultadoOrcamentos }) {
   const { atual: a, anterior: b } = r;
   // comparação que cruza a mudança de método mostra a variação, sem dizer se melhorou
   const juizo = (bomSobe: boolean) => (r.mudouMetodo ? undefined : bomSobe);
@@ -30,10 +61,8 @@ export function TelaPedidos({ resumo: r, orcamentos }: { resumo: ResumoPedidos; 
           tabela={{ colunas: ["Período", "Orçamento", "Recusa", "Dúvida"], linhas: r.serie.map((s) => [s.rotulo, s.orcamento, s.recusa, s.duvida]) }}>
           {a.responderam ? <Barras dados={r.serie} series={[{ campo: "orcamento", rotulo: "Orçamento", cor: 2 }, { campo: "recusa", rotulo: "Recusa", cor: 1 }, { campo: "duvida", rotulo: "Dúvida", cor: 3 }]} /> : <Vazio />}
         </Quadro>
-        <Quadro titulo="Por que os fornecedores recusam" explica="Recusas de 2026 em diante, por motivo">
-          {r.motivos.length ? <Deitadas dados={r.motivos} cor={1} /> : <Vazio />}
-        </Quadro>
-        <Quadro titulo="Orçamentos recebidos em cada ano" explica="Total anual · não muda com o filtro">
+        <QuadrosMotivos motivos={motivos} />
+        <Quadro titulo="Orçamentos recebidos em cada ano" explica="Total anual · não muda com o filtro" largo>
           {orcamentos.estado === "ok"
             ? <Barras dados={anual} series={[{ campo: "entregas", rotulo: "Orçamentos entregues", cor: 2 }]} altura={220} />
             : <Indisponivel oque="Orçamentos por ano" fonte={orcamentos} />}
