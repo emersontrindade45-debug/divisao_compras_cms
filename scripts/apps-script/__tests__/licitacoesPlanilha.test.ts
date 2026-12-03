@@ -159,7 +159,7 @@ describe("licitacoesPlanilha — coleta", () => {
     c.licitacoesColetar();
     c.licitacoesColetar();
     expect(linhas.slice(1).map((l) => l[0])).toEqual(["a"]);
-    expect(linhas[1]).toHaveLength(linhas[0]!.length);
+    expect(linhas[1]).toHaveLength(11);
   });
 
   it("na aba, o aviso padrão mais antigo vira Aviso mesmo lido depois", () => {
@@ -174,11 +174,13 @@ describe("licitacoesPlanilha — coleta", () => {
     c.licitacoesColetar();
     expect(linhas.slice(1).map((l) => l[0])).toEqual(["a"]);
     expect(propriedades.has("LICITACOES_ULTIMA_OK_3")).toBe(false);
+    expect(linhas[0]![12]).toBeUndefined();
   });
 
-  it("sem falha, avança a base de tempo", () => {
-    const { c, propriedades } = montar([[aviso("a")]]);
+  it("sem falha, avança a base de tempo e carimba a hora no cabeçalho", () => {
+    const { c, linhas, propriedades } = montar([[aviso("a")]]);
     c.licitacoesColetar();
     expect(propriedades.has("LICITACOES_ULTIMA_OK_3")).toBe(true);
+    expect(linhas[0]![12]).toMatch(/^atualizado em /);
   });
 });

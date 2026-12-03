@@ -18,6 +18,7 @@ var LP_PROP_PLANILHA = "LICITACOES_PLANILHA_ID";
 var LP_PROP_ULTIMA_OK = "LICITACOES_ULTIMA_OK_3"; // mudou a regra: relê desde o corte
 var LP_ABA = "Auto_Licitacoes";
 var LP_ABA_HIST = "Hist_Licitacoes";
+var LP_COLUNA_CARIMBO = 13; // na linha do cabeçalho, depois das colunas de dados: o painel mostra a hora
 var LP_REENVIO = "Outra comunicação";
 var LP_COLUNAS = ["mensagemId", "data", "ano", "mês", "classe", "modalidade", "número", "número lido em", "processo", "remetente", "aviso padrão"];
 var LP_CORTE_MS = Date.UTC(2026, 10, 26, 15, 42, 47); // o mesmo de CA_CORTE_MS: antes disso está em Hist_Licitacoes
@@ -200,7 +201,11 @@ function licitacoesColetar() {
     } while (completo && conversas.length === 50);
     lpMarcarNovas_(aba, lpNascidas_(aba.getParent().getSheetByName(LP_ABA_HIST)));
     // A base de tempo só avança se a busca foi até o fim sem falha; senão o trecho é refeito.
-    if (completo && !falhas) props.setProperty(LP_PROP_ULTIMA_OK, String(comeco));
+    if (completo && !falhas) {
+      props.setProperty(LP_PROP_ULTIMA_OK, String(comeco));
+      aba.getRange(1, LP_COLUNA_CARIMBO, 1, 1)
+        .setValues([["atualizado em " + Utilities.formatDate(new Date(), "America/Sao_Paulo", "dd/MM/yyyy HH:mm")]]);
+    }
     Logger.log("LICITAÇÕES: " + novas + " linhas novas, " + falhas + " falhas | " +
       (completo && !falhas ? "COMPLETO" : "INCOMPLETO: rode de novo"));
   } finally {

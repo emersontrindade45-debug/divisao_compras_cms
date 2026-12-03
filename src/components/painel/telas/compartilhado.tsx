@@ -8,7 +8,7 @@ const COR_DO_DESFECHO: Record<(typeof DESFECHOS)[number]["id"], number> = {
   orcamento: 2, recusa: 1, duvida: 3, incerta: 4, outra: 6, aguardando: 0, sem_resposta: -1, nao_chegou: 7,
 };
 
-export function QuadroFunil({ resumo }: { resumo: ResumoPedidos }) {
+export function QuadroFunil({ resumo, atualizado }: { resumo: ResumoPedidos; atualizado: string | null }) {
   const a = resumo.atual;
   const etapas = [
     { nome: "Pedidos enviados", valor: a.total },
@@ -17,17 +17,17 @@ export function QuadroFunil({ resumo }: { resumo: ResumoPedidos }) {
     { nome: "Mandou orçamento", valor: a.orcamentos },
   ];
   return (
-    <Quadro titulo="Do pedido de orçamento até o preço" explica="% sobre os pedidos enviados"
+    <Quadro atualizado={atualizado} titulo="Do pedido de orçamento até o preço" explica="% sobre os pedidos enviados"
       tabela={{ colunas: ["Etapa", "Quantidade"], linhas: etapas.map((e) => [e.nome, e.valor]) }}>
       {a.total ? <Funil etapas={etapas} /> : <Vazio />}
     </Quadro>
   );
 }
 
-export function QuadroDesfechos({ resumo }: { resumo: ResumoPedidos }) {
+export function QuadroDesfechos({ resumo, atualizado }: { resumo: ResumoPedidos; atualizado: string | null }) {
   const dados = resumo.desfechos.map((d) => ({ rotulo: d.rotulo, valor: d.valor, cor: COR_DO_DESFECHO[d.id] }));
   return (
-    <Quadro titulo="O que os fornecedores fizeram com o pedido" explica="% dos pedidos, por resultado"
+    <Quadro atualizado={atualizado} titulo="O que os fornecedores fizeram com o pedido" explica="% dos pedidos, por resultado"
       tabela={{ colunas: ["O que aconteceu", "Pedidos"], linhas: dados.filter((d) => d.valor).map((d) => [d.rotulo, d.valor]) }}>
       {resumo.atual.total ? <Rosca dados={dados} centro="pedidos enviados" /> : <Vazio />}
     </Quadro>
