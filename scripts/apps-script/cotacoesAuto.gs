@@ -280,6 +280,11 @@ function caLigarPorCnpj_(cnpjs, destinatarios, emailsPorCnpj) {
 var CA_FLOW_MOTIVO = { OBJETO: "objeto", SEM: "sem_motivo", MOMENTO: "momento", ORGAO: "orgao_publico", REGIAO: "regiao", TR: "tr_condicao", LICITACAO: "so_licitacao" };
 var CA_FLOW_TEMA = { OBJETO: "objeto_tr", COBRANCA: "cobranca", PRAZO: "prazo_envio", FINALIDADE: "finalidade", VISITA: "visita" };
 
+/** Linha antiga da "Base_Motivos" guarda motivo de recusa até em dúvida: só vale se for um assunto. */
+function caSoTema_(v) {
+  return Object.keys(CA_FLOW_TEMA).some(function (k) { return CA_FLOW_TEMA[k] === v; }) ? v : "";
+}
+
 /**
  * Linhas da aba "Flow" (Data | Remetente | Assunto | Resposta do Gemini | ID do e-mail) → o que o Gemini
  * respondeu, por id do e-mail. Linha sem código TIPO_ reconhecido ou sem id é ignorada (não inventa).
@@ -316,7 +321,7 @@ function caClasseFinal_(r, f) {
     // "sem_motivo" do flow cede a um motivo que o texto diz com clareza.
     return { classe: "negativa", detalhe: (doFlow !== "sem_motivo" && doFlow) || r.motivoTexto || doFlow, origem: "regra" };
   }
-  if (r.classeRegra === "duvida") return { classe: "duvida", detalhe: f && f.tipo === "duvida" ? f.tema : "", origem: "regra" };
+  if (r.classeRegra === "duvida") return { classe: "duvida", detalhe: (f && f.tipo === "duvida" && f.tema) || caSoTema_(r.motivoTexto), origem: "regra" };
   if (f && f.tipo === "orcamento") return { classe: "orcamento", detalhe: "", origem: "flow" };
   if (f && f.tipo === "negativa") return { classe: "negativa", detalhe: (f.motivo !== "sem_motivo" && f.motivo) || r.motivoTexto || f.motivo, origem: "flow" };
   if (f && f.tipo === "duvida") return { classe: "duvida", detalhe: f.tema, origem: "flow" };
@@ -821,7 +826,7 @@ function caEtapaRespostas_(planilha, inicio, relato, dias, indices) {
         var sug = sugestoesDoTexto_(proprio, recusa);
         classe = lvClasse_(pdfs, recusa, sug.provavelOrcamento, sug.provavelDuvida);
         codigo = caCodigoNegativa_(proprio) || "";
-        if (typeof caMotivoDoTexto_ === "function") motivos.push([m.getId(), classe, caMotivoDoTexto_(proprio)]);
+        if (typeof caDetalheDoTexto_ === "function") motivos.push([m.getId(), classe, caDetalheDoTexto_(classe, proprio)]);
       }
       linhas.push([m.getId(), fioId, envio.id, data, tipo, remetente, ligacao.tipo, ligacao.destinatario, pdfs, classe, codigo, lvLink_(m.getId())]);
       gravadas[m.getId()] = 1;

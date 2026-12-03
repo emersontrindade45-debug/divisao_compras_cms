@@ -11,11 +11,12 @@ import { TelaProcessos } from "@/components/painel/telas/Processos";
 import { TelaResumo } from "@/components/painel/telas/Resumo";
 import { requireAuth } from "@/lib/auth/rbac";
 import { resumirLicitacoes } from "@/lib/domain/painel/licitacoes";
+import { resumirMotivos } from "@/lib/domain/painel/motivos";
 import { resumirPedidos, semResposta } from "@/lib/domain/painel/pedidos";
 import { hojeEmSp, intervalo, lerEstado, type EstadoPeriodo, type Periodo } from "@/lib/domain/painel/periodo";
 import { parados, resumirProcessos } from "@/lib/domain/painel/processos";
 import { carregarOrcamentos } from "@/lib/indicadores/fornecedores";
-import { carregarLicitacoes, carregarPedidos, carregarProcessos, type Fonte } from "@/lib/indicadores/painelDivisao";
+import { carregarLicitacoes, carregarMotivos, carregarPedidos, carregarProcessos, type Fonte } from "@/lib/indicadores/painelDivisao";
 
 type Parametros = ParametrosDaPlataforma & { aba?: string; periodo?: string; passo?: string; de?: string; ate?: string };
 
@@ -31,9 +32,15 @@ async function Tela({ aba, estado, periodo, hoje }: { aba: Aba; estado: EstadoPe
     return <TelaProcessos resumo={resumirProcessos(f, periodo)} inicio={f.inicio} de={periodo.de} />;
   }
   if (aba === "pedidos") {
-    const [f, orcamentos] = await Promise.all([carregarPedidos(), carregarOrcamentos()]);
+    const [f, orcamentos, motivos] = await Promise.all([carregarPedidos(), carregarOrcamentos(), carregarMotivos()]);
     if (f.estado !== "ok") return <Indisponivel oque="Pedidos" fonte={f} />;
-    return <TelaPedidos resumo={resumirPedidos(f, periodo)} orcamentos={orcamentos} />;
+    return (
+      <TelaPedidos
+        resumo={resumirPedidos(f, periodo)}
+        motivos={sobre(motivos, (d) => ({ resumo: resumirMotivos(d, periodo, hoje) }))}
+        orcamentos={orcamentos}
+      />
+    );
   }
   if (aba === "licitacoes") {
     const f = await carregarLicitacoes();

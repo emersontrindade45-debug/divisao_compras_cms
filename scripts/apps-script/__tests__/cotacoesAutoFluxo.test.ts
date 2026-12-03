@@ -154,7 +154,7 @@ describe("cotacoesSincronizar — registro", () => {
     const resumo = (e: string) => [porEmail[e][2], porEmail[e][3], porEmail[e][8], porEmail[e][9], porEmail[e][10], porEmail[e][11], porEmail[e][12]];
     expect(resumo("vendas@alfa.com.br")).toEqual(["1", "Alfa", "Sim", "Enviou Orçamento", "orcamento", "", "regra"]);
     expect(resumo("contato@beta.com.br")).toEqual(["2", "Beta", "Sim", "Negativa", "negativa", "momento", "codigo"]);
-    expect(resumo("gama@gmail.com")).toEqual(["3", "Gama", "Sim", "Em Negociação", "duvida", "", "regra"]);
+    expect(resumo("gama@gmail.com")).toEqual(["3", "Gama", "Sim", "Em Negociação", "duvida", "objeto_tr", "regra"]);
     expect(resumo("delta@delta.com.br")).toEqual(["4", "Delta", "Não", "Sem Resposta", "sem_resposta", "", ""]); // prazo 08/12 vencido; automática não conta
     expect(resumo("novo@fora.com.br")).toEqual(["", "", "Não", "Sem Resposta", "endereco_errado", "", ""]);
     expect(metricas().aba("Consultas").celulas[1][2]).toBe(1); // o # vai como NÚMERO

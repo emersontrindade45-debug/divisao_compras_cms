@@ -1,6 +1,7 @@
 import "server-only";
 import { getSheetsClient, lerAbaAutenticado } from "@/lib/sheets/googleAuth";
 import { juntarLicitacoes, type DadosLicitacoes } from "@/lib/domain/painel/licitacoes";
+import { juntarMotivos, type DadosMotivos } from "@/lib/domain/painel/motivos";
 import { juntarPedidos, type DadosPedidos } from "@/lib/domain/painel/pedidos";
 import { lerAbasDeRemessas, type DadosProcessos } from "@/lib/domain/painel/processos";
 import { extrairIdDePlanilha } from "./fornecedores";
@@ -77,4 +78,13 @@ export const carregarPedidos = fonte<DadosPedidos>("às abas “Hist_Pedidos” 
 export const carregarLicitacoes = fonte<DadosLicitacoes>("às abas “Hist_Licitacoes” e “Auto_Licitacoes”", async (id) => {
   const [historico, diaria] = await Promise.all([lerAbaAutenticado(id, "Hist_Licitacoes"), lerAbaAutenticado(id, "Auto_Licitacoes")]);
   return juntarLicitacoes(historico, diaria);
+});
+
+export const carregarMotivos = fonte<DadosMotivos>("às abas “Hist_Mensal” e “Auto_Mensal”", async (id) => {
+  const [historico, diaria] = await Promise.all([lerAbaAutenticado(id, "Hist_Mensal"), lerAbaAutenticado(id, "Auto_Mensal")]);
+  // como a "Consultas": a "Auto_Mensal" é apagada antes de regravar
+  if (historico.length < 2 || diaria.length < 2) {
+    return { ok: false, motivo: "O resumo mensal está vazio (pode estar sendo atualizado). Tente de novo em instantes." };
+  }
+  return juntarMotivos(historico, diaria);
 });

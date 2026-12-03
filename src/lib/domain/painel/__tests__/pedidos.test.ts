@@ -67,20 +67,11 @@ describe("pedidos", () => {
     const v = resumirPedidos(r, ano("2025-12-31"));
     expect(v.atual).toMatchObject({ total: 6, chegaram: 5, responderam: 3, orcamentos: 1, naoChegaram: 1, taxa: 60 });
     expect(v.mudouMetodo).toBe(false);
-    expect(v.motivos).toEqual([]);
   });
 
-  it("motivos de recusa de 2026, com os sem motivo identificado", () => {
-    const r = ler([h("10/12/2025 09:00", "recusa")], [
-      c("2/2026", "a@x.test", "10/01/2026 09:00", "negativa", "regiao"),
-      c("2/2026", "a@y.test", "10/01/2026 09:00", "negativa"),
-    ]);
-    const v = resumirPedidos(r, intervalo({ tipo: "livre", passo: 0, de: "2025-12-01", ate: "2026-01-31" }, "2026-12-03"));
-    expect(v.mudouMetodo).toBe(true);
-    expect(v.motivos).toEqual([
-      { rotulo: "Não atende a região", valor: 1 },
-      { rotulo: "Sem motivo identificado", valor: 1 },
-    ]);
+  it("período que cruza 2025 e 2026 avisa que a forma de contar mudou", () => {
+    const r = ler([h("10/12/2025 09:00", "recusa")], [c("2/2026", "a@x.test", "10/01/2026 09:00", "negativa")]);
+    expect(resumirPedidos(r, intervalo({ tipo: "livre", passo: 0, de: "2025-12-01", ate: "2026-01-31" }, "2026-12-03")).mudouMetodo).toBe(true);
   });
 
   it("fornecedor sem resposta: 5 pedidos que chegaram em 180 dias e nenhum retorno", () => {

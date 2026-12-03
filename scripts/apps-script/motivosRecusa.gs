@@ -1,6 +1,7 @@
 /**
  * MOTIVO DA RECUSA lido do texto da resposta. Mesmo projeto de `cotacoesAuto.gs`.
  * O flow (Gemini) só classifica o que chega; isto cobre o histórico e o que o flow não classificar.
+ * Nas DÚVIDAS, a mesma coluna "motivo" guarda o assunto lido do texto (o do flow vale sobre ele).
  * Precedência do motivo: número 1–6 > flow > texto (ver caClasseFinal_). O texto do e-mail NÃO é gravado:
  * a aba "Base_Motivos" guarda só id, classe da regra e motivo. As regras não foram conferidas por pessoa.
  *
@@ -33,6 +34,28 @@ function caMotivoDoTexto_(texto) {
   }
   return "";
 }
+// Assunto da dúvida: um por e-mail, o primeiro que casar. "Item ou termo de referência" é o mais geral e fica no fim.
+var CA_REGRAS_TEMA = [
+  ["visita", /visita t[eé]cnica|vistoria|(agendar|marcar|fazer|realizar|necess[aá]ri[ao])[^.!?]{0,25}visita|visita[^.!?]{0,25}(ao|no|do) local|conhecer o (local|espa[cç]o)|medi[cç][aã]o (no|do) local/],
+  ["cobranca", /(alguma|algum|tem|h[aá]) (novidade|retorno|posi[cç][aã]o|posicionamento|previs[aã]o)|(retorno|posi[cç][aã]o|andamento|status) (sobre|do|da|quanto)|(receberam|chegou a receber|conseguiram (ver|analisar))[^.!?]{0,40}(proposta|or[cç]amento|cota[cç][aã]o|e-?mail)|(como|qual)[^.!?]{0,20}(est[aá]|ficou)[^.!?]{0,30}(processo|proposta|or[cç]amento|cota[cç][aã]o|compra)|gostaria de saber (se|sobre)[^.!?]{0,50}(receb|andamento|aprovad|finaliz|conclu|resultado)|(processo|compra|cota[cç][aã]o) (j[aá] )?(foi )?(finalizad|conclu[ií]d|encerrad|aprovad)|resultado (da|do) (cota[cç]|or[cç]amento|processo|compra)/],
+  ["finalidade", /compra direta|dispensa|(?<![a-zà-ú])licita[cç]|preg[aã]o|(apenas|somente|s[oó]|trata-se|seria)[^.!?]{0,30}(pesquisa|estimativa|cota[cç][aã]o) de (pre[cç]o|mercado)|para (fins de )?(pesquisa|estimativa|balizamento)/],
+  ["prazo_envio", /prazo (para|de|do) (envio|enviar|resposta|retorno|entrega da proposta|apresenta)|at[eé] quando|(prorroga|estender o prazo|mais prazo)|(certid[aã]o|certid[oõ]es)|(quais|que) documentos|modelo (de|da) proposta/],
+  ["objeto_tr", /termo de refer|(?<![a-zà-ú])tr(?![a-zà-ú])|especifica[cç]|quantidade|quantos|quantas|medidas?|dimens|modelo|marca|material|(?<![a-zà-ú])(item|itens)(?![a-zà-ú])|descri[cç][aã]o|detalh|escopo|local de (entrega|instala)|prazo de entrega|garantia/],
+];
+
+/** Assunto da dúvida escrito pelo fornecedor, ou "" quando o texto não permite dizer. */
+function caTemaDoTexto_(texto) {
+  var t = normalizar_(semAssinatura_(texto));
+  for (var i = 0; i < CA_REGRAS_TEMA.length; i++) {
+    if (CA_REGRAS_TEMA[i][1].test(t)) return CA_REGRAS_TEMA[i][0];
+  }
+  return "";
+}
+
+/** O que vai na coluna "motivo" da "Base_Motivos": assunto, se é dúvida; motivo da recusa, nos demais. */
+function caDetalheDoTexto_(classeRegra, texto) {
+  return classeRegra === "duvida" ? caTemaDoTexto_(texto) : caMotivoDoTexto_(texto);
+}
 // PURE-END
 
 /** id da mensagem → { classeRegra, motivo }. Sem a aba, devolve vazio (não cria). A última linha vale. */
@@ -48,9 +71,10 @@ function caReler_(linha) {
   var proprio = semCitacao_(GmailApp.getMessageById(String(linha[0])).getPlainBody());
   var recusa = provavelRecusa_(proprio);
   var sug = sugestoesDoTexto_(proprio, recusa);
+  var classe = lvClasse_(Number(linha[8]) || 0, recusa, sug.provavelOrcamento, sug.provavelDuvida);
   return {
-    classeRegra: lvClasse_(Number(linha[8]) || 0, recusa, sug.provavelOrcamento, sug.provavelDuvida),
-    motivo: caMotivoDoTexto_(proprio),
+    classeRegra: classe,
+    motivo: caDetalheDoTexto_(classe, proprio),
     trecho: normalizar_(semAssinatura_(proprio)).trim().slice(0, 160),
   };
 }
