@@ -61,6 +61,15 @@ describe("leitura do painel", () => {
     expect(await carregarPedidos()).toMatchObject({ estado: "ok" });
   });
 
+  it("resumo mensal só com o cabeçalho é indisponível, não zero recusas", async () => {
+    const { carregarMotivos } = await modulo();
+    const CAB = ["métrica", "recorte", "ano", "mês", "valor"];
+    ler.mockImplementation(async (_id, aba) => (aba === "Auto_Mensal" ? [CAB] : [CAB, ["Negativas", "e-mails de fora", "2026", "1", "2"]]));
+    expect(await carregarMotivos()).toMatchObject({ estado: "indisponivel" });
+    ler.mockImplementation(async () => [CAB, ["Negativas", "e-mails de fora", "2026", "1", "2"]]);
+    expect(await carregarMotivos()).toMatchObject({ estado: "ok" });
+  });
+
   it("sem abas de remessas, indisponível", async () => {
     expect(await (await modulo()).carregarProcessos()).toMatchObject({ estado: "indisponivel" });
   });

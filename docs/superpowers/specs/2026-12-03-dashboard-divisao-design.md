@@ -106,6 +106,15 @@ Fonte completa: cópia local da caixa até 26/11/2026 (fora do repositório).
 - Painel: pedidos até 2025 de `Hist_Pedidos`; 2026 em diante da `Consultas` agrupada por processo×fornecedor
   (sem processo: por envio), com aviso de mudança de método. Licitações = `Hist_Licitacoes` + `Auto_Licitacoes`.
 
+### Motivos das recusas e assuntos das dúvidas (aprovado em 2026-12-03)
+
+- Tela 2, dois quadros lado a lado, de `Hist_Mensal` + `Auto_Mensal` (desde 2018). Unidade: e-mail recebido; por mês
+  (dia e semana mostram o mês inteiro, com aviso). Substitui o quadro de motivos que vinha só da `Consultas` de 2026.
+- Alternativa descartada: `Consultas` por dia (só 2026 e assunto de dúvida quase sempre vazio).
+- Dúvidas novas sem assunto do flow: regra de texto em `motivosRecusa.gs`, um assunto por e-mail. Contra os 2.125
+  e-mails de dúvida com assunto no histórico (rótulos de IA e leitura), ajustada neles mesmos: atribui assunto a 1.063
+  (50%) e acerta 862 desses (81%); "prazo, envio ou documentos" quase nunca é reconhecido.
+
 ### Regra de licitação (usuário, 2026-12-03)
 
 - Identificador = modalidade + número; os e-mails são movimentações dele.
