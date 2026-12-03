@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { maisAntigo, type Atualizado as ComCarimbo } from "@/lib/domain/painel/atualizacao";
 import type { ResumoLicitacoes } from "@/lib/domain/painel/licitacoes";
 import type { ResumoPedidos } from "@/lib/domain/painel/pedidos";
 import type { ResumoProcessos } from "@/lib/domain/painel/processos";
@@ -7,13 +8,13 @@ import type { Fonte } from "@/lib/indicadores/painelDivisao";
 import { cn } from "@/lib/utils";
 import { num, pct } from "../formato";
 import { Areas } from "../graficos";
-import { Delta, Grade, Indisponivel, Intro } from "../pecas";
+import { Atualizado, Delta, Grade, Indisponivel, Intro } from "../pecas";
 import { Quadro } from "../Quadro";
 import { endereco, type Aba } from "../rotas";
 import { AVISO_METODO, QuadroDesfechos, QuadroFunil } from "./compartilhado";
 
-function Etapa({ href, passo, valor, oque, extras, ver, alerta, children }: {
-  href: string; passo: string; valor: string; oque: string; extras: [string, string][]; ver: string;
+function Etapa({ href, passo, valor, oque, extras, ver, atualizado, alerta, children }: {
+  atualizado: string | null; href: string; passo: string; valor: string; oque: string; extras: [string, string][]; ver: string;
   alerta?: boolean; children?: React.ReactNode;
 }) {
   return (
@@ -28,21 +29,23 @@ function Etapa({ href, passo, valor, oque, extras, ver, alerta, children }: {
       ))}
       {children}
       <span className="mt-auto pt-2 text-[13px] font-semibold text-primary">{ver} →</span>
+      <Atualizado em={atualizado} />
     </Link>
   );
 }
 
 export function TelaResumo({ estado, processos, pedidos, licitacoes, cobrar }: {
   estado: EstadoPeriodo;
-  processos: Fonte<{ resumo: ResumoProcessos }>;
-  pedidos: Fonte<{ resumo: ResumoPedidos }>;
-  licitacoes: Fonte<{ resumo: ResumoLicitacoes }>;
+  processos: Fonte<{ resumo: ResumoProcessos } & ComCarimbo>;
+  pedidos: Fonte<{ resumo: ResumoPedidos } & ComCarimbo>;
+  licitacoes: Fonte<{ resumo: ResumoLicitacoes } & ComCarimbo>;
   cobrar: { parados: number | null; semResposta: number | null };
 }) {
   const ir = (aba: Aba) => endereco(aba, estado);
   const indisponivel = (passo: string, aba: Aba) => (
-    <Etapa href={ir(aba)} passo={passo} valor="–" oque="indisponível agora" extras={[]} ver="Ver o motivo" />
+    <Etapa atualizado={null} href={ir(aba)} passo={passo} valor="–" oque="indisponível agora" extras={[]} ver="Ver o motivo" />
   );
+  const em = (f: Fonte<ComCarimbo>) => (f.estado === "ok" ? f.atualizadoEm : null);
   const p = processos.estado === "ok" ? processos.resumo : null;
   const c = pedidos.estado === "ok" ? pedidos.resumo : null;
   const l = licitacoes.estado === "ok" ? licitacoes.resumo : null;
@@ -54,21 +57,21 @@ export function TelaResumo({ estado, processos, pedidos, licitacoes, cobrar }: {
       </Intro>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {p ? (
-          <Etapa href={ir("processos")} passo="1 · Processos que chegaram" valor={num(p.atual.processos)} oque="processos no período" extras={[[pct(p.atual.taxa), "voltaram"]]} ver="Ver os processos">
+          <Etapa atualizado={em(processos)} href={ir("processos")} passo="1 · Processos que chegaram" valor={num(p.atual.processos)} oque="processos no período" extras={[[pct(p.atual.taxa), "voltaram"]]} ver="Ver os processos">
             <Delta atual={p.atual.processos} anterior={p.anterior?.processos} />
           </Etapa>
         ) : indisponivel("1 · Processos que chegaram", "processos")}
         {c ? (
-          <Etapa href={ir("pedidos")} passo="2 · Pedidos a fornecedores" valor={num(c.atual.total)} oque="pedidos de orçamento" extras={[[pct(c.atual.taxa), "responderam"], [num(c.atual.orcamentos), "orçamentos"]]} ver="Ver os fornecedores">
+          <Etapa atualizado={em(pedidos)} href={ir("pedidos")} passo="2 · Pedidos a fornecedores" valor={num(c.atual.total)} oque="pedidos de orçamento" extras={[[pct(c.atual.taxa), "responderam"], [num(c.atual.orcamentos), "orçamentos"]]} ver="Ver os fornecedores">
             <Delta atual={c.atual.total} anterior={c.anterior?.total} />
           </Etapa>
         ) : indisponivel("2 · Pedidos a fornecedores", "pedidos")}
         {l ? (
-          <Etapa href={ir("licitacoes")} passo="3 · Licitações" valor={num(l.atual.novas)} oque="licitações novas" extras={[[num(l.atual.alteracoes), "alterações"], [num(l.atual.esclarecimentos), "dúvidas ou impugnações"]]} ver="Ver as licitações">
+          <Etapa atualizado={em(licitacoes)} href={ir("licitacoes")} passo="3 · Licitações" valor={num(l.atual.novas)} oque="licitações novas" extras={[[num(l.atual.alteracoes), "alterações"], [num(l.atual.esclarecimentos), "dúvidas ou impugnações"]]} ver="Ver as licitações">
             <Delta atual={l.atual.novas} anterior={l.anterior?.novas} />
           </Etapa>
         ) : indisponivel("3 · Licitações", "licitacoes")}
-        <Etapa href={ir("pendencias")} alerta passo="O que cobrar hoje" valor={cobrar.parados === null ? "–" : num(cobrar.parados)} oque="processos parados +5 dias úteis" extras={[[cobrar.semResposta === null ? "–" : num(cobrar.semResposta), "fornecedores sem resposta"]]} ver="Ver a lista">
+        <Etapa atualizado={maisAntigo(em(processos), em(pedidos))} href={ir("pendencias")} alerta passo="O que cobrar hoje" valor={cobrar.parados === null ? "–" : num(cobrar.parados)} oque="processos parados +5 dias úteis" extras={[[cobrar.semResposta === null ? "–" : num(cobrar.semResposta), "fornecedores sem resposta"]]} ver="Ver a lista">
           <span className="text-xs text-muted-foreground">Situação de hoje</span>
         </Etapa>
       </div>
@@ -77,13 +80,13 @@ export function TelaResumo({ estado, processos, pedidos, licitacoes, cobrar }: {
       {licitacoes.estado !== "ok" && <Indisponivel oque="Licitações" fonte={licitacoes} />}
       <Grade>
         {p && (
-          <Quadro titulo="Movimento de processos na Divisão" explica={`Passagens por ${p.passo}; laranja = voltas`} largo
+          <Quadro atualizado={em(processos)} titulo="Movimento de processos na Divisão" explica={`Passagens por ${p.passo}; laranja = voltas`} largo
             tabela={{ colunas: ["Período", "Todas as passagens", "Voltas além do normal"], linhas: p.serie.map((s) => [s.rotulo, s.passagens, s.voltas]) }}>
             <Areas dados={p.serie} series={[{ campo: "passagens", rotulo: "Todas as passagens", cor: 0 }, { campo: "voltas", rotulo: "Voltas além do normal", cor: 1 }]} />
           </Quadro>
         )}
-        {c && <QuadroFunil resumo={c} />}
-        {c && <QuadroDesfechos resumo={c} />}
+        {c && <QuadroFunil resumo={c} atualizado={em(pedidos)} />}
+        {c && <QuadroDesfechos resumo={c} atualizado={em(pedidos)} />}
       </Grade>
     </>
   );

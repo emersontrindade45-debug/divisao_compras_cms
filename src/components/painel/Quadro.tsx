@@ -2,10 +2,11 @@
 
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { Tabela } from "./pecas";
+import { Atualizado, Tabela } from "./pecas";
 
-export function Quadro({ titulo, explica, largo, tabela, children }: {
+export function Quadro({ titulo, explica, atualizado, largo, tabela, children }: {
   titulo: string;
+  atualizado: string | null;
   explica?: string;
   largo?: boolean;
   tabela?: { colunas: string[]; linhas: (string | number)[][] };
@@ -25,6 +26,7 @@ export function Quadro({ titulo, explica, largo, tabela, children }: {
       </div>
       {explica && <p className="text-[13px] text-muted-foreground">{explica}</p>}
       {numeros && tabela ? <Tabela {...tabela} /> : children}
+      <div className="mt-auto"><Atualizado em={atualizado} /></div>
     </section>
   );
 }

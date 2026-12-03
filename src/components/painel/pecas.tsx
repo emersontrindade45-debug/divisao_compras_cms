@@ -10,6 +10,13 @@ export function Intro({ titulo, children }: { titulo: string; children?: React.R
   );
 }
 
+/** Quando o script que alimenta o número rodou pela última vez. */
+export const Atualizado = ({ em }: { em: string | null }) => (
+  <span className="block text-xs font-normal text-muted-foreground">
+    {em ? `Atualizado em ${em}` : "Hora da atualização não informada"}
+  </span>
+);
+
 export const Grade = ({ children }: { children: React.ReactNode }) => (
   <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">{children}</div>
 );
@@ -18,15 +25,18 @@ export const Numeros = ({ children }: { children: React.ReactNode }) => (
   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">{children}</div>
 );
 
-export function Numero({ titulo, valor, descricao, destaque, children }: {
-  titulo: string; valor: string; descricao: string; destaque?: boolean; children?: React.ReactNode;
+export function Numero({ titulo, valor, descricao, atualizado, destaque, children }: {
+  titulo: string; valor: string; descricao: string; atualizado: string | null; destaque?: boolean; children?: React.ReactNode;
 }) {
   return (
     <div className={cn("flex flex-col rounded-lg border bg-card px-4 py-3", destaque && "border-t-4 border-t-primary sm:col-span-2 xl:col-span-4")}>
       <span className="text-sm font-semibold">{titulo}</span>
       <b className={cn("font-bold tabular-nums", destaque ? "text-6xl" : "text-5xl")}>{valor}</b>
       <span className="mb-1.5 text-xs text-muted-foreground">{descricao}</span>
-      <div className="mt-auto">{children}</div>
+      <div className="mt-auto">
+        {children}
+        <Atualizado em={atualizado} />
+      </div>
     </div>
   );
 }

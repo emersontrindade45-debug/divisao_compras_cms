@@ -10,6 +10,7 @@ import { TelaPedidos } from "@/components/painel/telas/Pedidos";
 import { TelaProcessos } from "@/components/painel/telas/Processos";
 import { TelaResumo } from "@/components/painel/telas/Resumo";
 import { requireAuth } from "@/lib/auth/rbac";
+import type { Atualizado } from "@/lib/domain/painel/atualizacao";
 import { resumirLicitacoes } from "@/lib/domain/painel/licitacoes";
 import { resumirMotivos } from "@/lib/domain/painel/motivos";
 import { resumirPedidos, semResposta } from "@/lib/domain/painel/pedidos";
@@ -21,15 +22,15 @@ import { carregarLicitacoes, carregarMotivos, carregarPedidos, carregarProcessos
 type Parametros = ParametrosDaPlataforma & { aba?: string; periodo?: string; passo?: string; de?: string; ate?: string };
 
 /** Calcula sobre a fonte lida; a falha de leitura passa adiante como está. */
-function sobre<T, R extends object>(fonte: Fonte<T>, calcular: (dados: T) => R): Fonte<R> {
-  return fonte.estado === "ok" ? { ...calcular(fonte), estado: "ok" } : fonte;
+function sobre<T extends Atualizado, R extends object>(fonte: Fonte<T>, calcular: (dados: T) => R): Fonte<R & Atualizado> {
+  return fonte.estado === "ok" ? { ...calcular(fonte), atualizadoEm: fonte.atualizadoEm, estado: "ok" } : fonte;
 }
 
 async function Tela({ aba, estado, periodo, hoje }: { aba: Aba; estado: EstadoPeriodo; periodo: Periodo; hoje: string }) {
   if (aba === "processos") {
     const f = await carregarProcessos();
     if (f.estado !== "ok") return <Indisponivel oque="Processos" fonte={f} />;
-    return <TelaProcessos resumo={resumirProcessos(f, periodo)} inicio={f.inicio} de={periodo.de} />;
+    return <TelaProcessos resumo={resumirProcessos(f, periodo)} inicio={f.inicio} de={periodo.de} atualizado={f.atualizadoEm} />;
   }
   if (aba === "pedidos") {
     const [f, orcamentos, motivos] = await Promise.all([carregarPedidos(), carregarOrcamentos(), carregarMotivos()]);
@@ -39,13 +40,14 @@ async function Tela({ aba, estado, periodo, hoje }: { aba: Aba; estado: EstadoPe
         resumo={resumirPedidos(f, periodo)}
         motivos={sobre(motivos, (d) => ({ resumo: resumirMotivos(d, periodo, hoje) }))}
         orcamentos={orcamentos}
+        atualizado={f.atualizadoEm}
       />
     );
   }
   if (aba === "licitacoes") {
     const f = await carregarLicitacoes();
     if (f.estado !== "ok") return <Indisponivel oque="Licitações" fonte={f} />;
-    return <TelaLicitacoes resumo={resumirLicitacoes(f, periodo)} inicio={f.inicio} de={periodo.de} />;
+    return <TelaLicitacoes resumo={resumirLicitacoes(f, periodo)} inicio={f.inicio} de={periodo.de} atualizado={f.atualizadoEm} />;
   }
   if (aba === "pendencias") {
     const [processos, pedidos] = await Promise.all([carregarProcessos(), carregarPedidos()]);
