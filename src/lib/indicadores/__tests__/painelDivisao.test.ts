@@ -1,0 +1,67 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const ler = vi.fn<(id: string, aba: string) => Promise<string[][]>>();
+vi.mock("@/lib/sheets/googleAuth", () => ({
+  lerAbaAutenticado: (id: string, aba: string) => ler(id, aba),
+  getSheetsClient: () => ({ spreadsheets: { get: async () => ({ data: { sheets: [{ properties: { title: "Painel" } }] } }) } }),
+}));
+
+const ID = "a".repeat(44);
+const LIC = ["data", "classe", "modalidade", "número"];
+
+async function modulo() {
+  vi.resetModules();
+  return import("../painelDivisao");
+}
+
+describe("leitura do painel", () => {
+  beforeEach(() => {
+    ler.mockReset();
+    vi.stubEnv("LEVANTAMENTO_GMAIL_PLANILHA_ID", ID);
+  });
+
+  it("sem a variável, não configurada e nada é lido", async () => {
+    vi.stubEnv("LEVANTAMENTO_GMAIL_PLANILHA_ID", "");
+    expect(await (await modulo()).carregarLicitacoes()).toEqual({ estado: "nao_configurada" });
+    expect(ler).not.toHaveBeenCalled();
+  });
+
+  it("aba ausente vira indisponível, e a falha não fica no cache", async () => {
+    const { carregarLicitacoes } = await modulo();
+    ler.mockRejectedValue(new Error("sem aba"));
+    expect(await carregarLicitacoes()).toMatchObject({ estado: "indisponivel" });
+    ler.mockImplementation(async (_id, aba) => [aba === "Auto_Licitacoes" ? ["mensagemId", ...LIC] : LIC]);
+    expect(await carregarLicitacoes()).toMatchObject({ estado: "ok", emails: [] });
+  });
+
+  it("leitura boa fica no cache", async () => {
+    const { carregarLicitacoes } = await modulo();
+    ler.mockImplementation(async () => [["mensagemId", ...LIC]]);
+    await carregarLicitacoes();
+    await carregarLicitacoes();
+    expect(ler).toHaveBeenCalledTimes(2);
+  });
+
+  it("uma fonte com cabeçalho errado não derruba a outra", async () => {
+    const m = await modulo();
+    ler.mockImplementation(async (_id, aba) => (aba === "Consultas" ? [["x"]] : [["mensagemId", ...LIC]]));
+    expect(await m.carregarPedidos()).toMatchObject({ estado: "indisponivel" });
+    expect(await m.carregarLicitacoes()).toMatchObject({ estado: "ok" });
+  });
+
+  // o script apaga a "Consultas" e grava o cabeçalho antes das linhas: ler no meio não pode virar "zero pedidos"
+  it("consultas só com o cabeçalho é indisponível e a próxima leitura tenta de novo", async () => {
+    const { carregarPedidos } = await modulo();
+    const HIST = ["fornecedor", "data do 1º pedido", "desfecho"];
+    const CONS = ["Nº do Processo", "E-mail", "Data Contato", "Desfecho (detalhado)", "Motivo / Tema", "Fornecedor", "E-mail enviado (link)"];
+    const linha = ["1/2026", "a@x.test", "05/01/2026 10:00", "orcamento", "", "", "L"];
+    ler.mockImplementation(async (_id, aba) => (aba === "Consultas" ? [CONS] : [HIST]));
+    expect(await carregarPedidos()).toMatchObject({ estado: "indisponivel" });
+    ler.mockImplementation(async (_id, aba) => (aba === "Consultas" ? [CONS, linha] : [HIST]));
+    expect(await carregarPedidos()).toMatchObject({ estado: "ok" });
+  });
+
+  it("sem abas de remessas, indisponível", async () => {
+    expect(await (await modulo()).carregarProcessos()).toMatchObject({ estado: "indisponivel" });
+  });
+});
