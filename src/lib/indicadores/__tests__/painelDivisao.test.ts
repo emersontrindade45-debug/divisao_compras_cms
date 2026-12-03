@@ -70,6 +70,28 @@ describe("leitura do painel", () => {
     expect(await carregarMotivos()).toMatchObject({ estado: "ok" });
   });
 
+  it("traz a hora gravada pelo script; sem a aba do carimbo os números continuam valendo", async () => {
+    const m = await modulo();
+    const CAB = ["métrica", "recorte", "ano", "mês", "valor"];
+    const dados = [CAB, ["Negativas", "e-mails de fora", "2026", "1", "2"]];
+    ler.mockImplementation(async (_id, aba) => (aba === "Painel" ? [["PAINEL CENTRAL — atualizado em 03/12/2026 15:25"]] : dados));
+    expect(await m.carregarMotivos()).toMatchObject({ estado: "ok", atualizadoEm: "03/12/2026 às 15:25" });
+    const outro = await modulo();
+    ler.mockImplementation(async (_id, aba) => {
+      if (aba === "Painel") throw new Error("sem aba");
+      return dados;
+    });
+    expect(await outro.carregarMotivos()).toMatchObject({ estado: "ok", atualizadoEm: null });
+  });
+
+  it("nas licitações a hora vem do cabeçalho da aba diária", async () => {
+    const { carregarLicitacoes } = await modulo();
+    ler.mockImplementation(async (_id, aba) => [
+      aba === "Auto_Licitacoes" ? ["mensagemId", ...LIC, "", "atualizado em 03/12/2026 17:00"] : LIC,
+    ]);
+    expect(await carregarLicitacoes()).toMatchObject({ estado: "ok", atualizadoEm: "03/12/2026 às 17:00" });
+  });
+
   it("sem abas de remessas, indisponível", async () => {
     expect(await (await modulo()).carregarProcessos()).toMatchObject({ estado: "indisponivel" });
   });

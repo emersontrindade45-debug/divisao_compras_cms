@@ -82,6 +82,11 @@ export async function NaPlataforma({ user, params }: { user: AuthUser; params: P
         <Link href="/dashboard?aba=pendencias" scroll={false} className="text-xs font-medium text-primary hover:underline">Recolher</Link>
       </div>
 
+      <p className="text-xs text-muted-foreground">
+        Dados do próprio sistema, lidos em {agora.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })} às{" "}
+        {agora.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" })}
+      </p>
+
       {alertas.length > 0 && <AlertasBanner alertas={alertas} />}
 
       <PendenciasDaFila
