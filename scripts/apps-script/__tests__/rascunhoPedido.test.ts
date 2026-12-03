@@ -7,24 +7,19 @@ import { partePura } from "./googleFalso";
  * Parte pura de rascunhoPedido.gs, carregada do arquivo REAL junto com a de cotacoesAuto.gs (de que ela
  * depende, como no projeto do Apps Script).
  */
-interface Pedido { processo: string; objetoCurto: string; objetoCompleto: string; finalidade: string; responderAte: string; diasUteis?: string; para?: string; cc?: string; cco?: string }
+interface Pedido { processo: string; objetoCurto: string; objetoCompleto: string; finalidade: string; responderAte: string; diasUteis?: string }
 interface Validado { erros: string[]; escrito: string; chave: string; prazo: string; diasUteis: number; finalidade: string }
-interface Destinatarios { emails: string[]; doCadastro: number; extras: number; jaConsultados: number; invalidos: number; proprios: number }
 interface Campos { processo: string; processoEscrito: string; objeto: string; responderAte: string; finalidade: string; desvios: string[] }
 
-const NOMES = ["rpFinalidade_", "rpValidar_", "rpAssunto_", "rpCorpo_", "rpDestinatarios_", "rpLotes_", "rpIdsDoDrive_", "rpSituacao_", "rpTotalNoProcesso_",
+const NOMES = ["rpFinalidade_", "rpValidar_", "rpAssunto_", "rpCorpo_", "rpIdsDoDrive_", "rpSituacao_",
   "caCamposDoEnvio_", "caCodigoNegativa_", "rpPreencherModelo_", "rpTextoDoHtml_", "rpImagensDoModelo_"];
 const rp = new Function(`${partePura("cotacoesAuto.gs")}\n${partePura("rascunhoPedido.gs")}\nreturn { ${NOMES.join(", ")} };`)() as {
   rpFinalidade_: (t: string) => string;
   rpValidar_: (p: Pedido, hoje: string) => Validado;
   rpAssunto_: (p: Pedido, v: Validado) => string;
   rpCorpo_: (p: Pedido, v: Validado) => string;
-  rpDestinatarios_: (linhas: string[][], col: { processos: number; email: number }, chave: string, extras: string, ja: Record<string, number>,
-    invalidos: Record<string, number>, reenviar: boolean, dominio: string) => Destinatarios;
-  rpLotes_: (e: string[], n: number) => string[][];
   rpIdsDoDrive_: (t: string) => string[];
-  rpSituacao_: (d: Destinatarios, nRascunhos: number, nAnexos: number, total: number, quando: string) => string;
-  rpTotalNoProcesso_: (ja: Record<string, number>, emails: string[]) => number;
+  rpSituacao_: (nAnexos: number, quando: string) => string;
   caCamposDoEnvio_: (assunto: string, corpo: string) => Campos;
   caCodigoNegativa_: (t: string) => string | null;
   rpPreencherModelo_: (html: string, valores: Record<string, string>) => { html: string; faltando: string[]; desconhecidos: string[] };
@@ -64,7 +59,6 @@ describe("rpValidar_", () => {
     ["os dois prazos", { diasUteis: "5" }, /só um/],
     ["zero dias", { responderAte: "", diasUteis: "0" }, /1 a 80/],
     ["dias em texto", { responderAte: "", diasUteis: "cinco" }, /1 a 80/],
-    ["texto solto no CC", { cc: "a@b.com; fulano" }, /coluna CC$/],
   ])("recusa: %s", (_n, troca, erro) => {
     const v = rp.rpValidar_({ ...PEDIDO, ...troca }, HOJE);
     expect(v.erros.join(" | ")).toMatch(erro);
@@ -147,65 +141,19 @@ describe("assunto e corpo do modelo novo", () => {
   });
 });
 
-describe("rpDestinatarios_", () => {
-  const col = { processos: 1, email: 0 };
-  const linhas = [
-    ["vendas@alfa.com.br", "0092/2026"],
-    ["Contato@Beta.com.br; financeiro@beta.com.br", "0736/2025, 92/2026"],
-    ["gama@gmail.com", "11/2026"],
-    ["morto@delta.com.br", "92/2026"],
-    ["interno@camarasantos.sp.gov.br", "92/2026"],
-  ];
-  const chamar = (extras: string, ja: Record<string, number>, reenviar: boolean) =>
-    rp.rpDestinatarios_(linhas, col, "92/2026", extras, ja, { "morto@delta.com.br": 1 }, reenviar, "camarasantos.sp.gov.br");
-
-  it("pega as linhas marcadas com o processo (com ou sem zeros), os extras, e tira inválidos e internos", () => {
-    const d = chamar("novo@extra.com.br, VENDAS@alfa.com.br", {}, false);
-    expect(d.emails).toEqual(["vendas@alfa.com.br", "contato@beta.com.br", "financeiro@beta.com.br", "novo@extra.com.br"]);
-    expect(d).toMatchObject({ doCadastro: 3, extras: 1, invalidos: 1, proprios: 1, jaConsultados: 0 });
-  });
-  it("quem já recebeu este processo fica de fora, salvo 'reenviar'", () => {
-    const ja = { "vendas@alfa.com.br": 1 };
-    expect(chamar("", ja, false).emails).toEqual(["contato@beta.com.br", "financeiro@beta.com.br"]);
-    expect(chamar("", ja, false).jaConsultados).toBe(1);
-    expect(chamar("", ja, true).emails).toEqual(["vendas@alfa.com.br", "contato@beta.com.br", "financeiro@beta.com.br"]);
-  });
-  it("endereço inválido não entra nem como extra, nem com 'reenviar'", () => {
-    expect(chamar("morto@delta.com.br", {}, true).emails).not.toContain("morto@delta.com.br");
-  });
-  it("sem planilha de fornecedores, vale só o que foi digitado", () => {
-    expect(rp.rpDestinatarios_([], col, "92/2026", "a@b.com", {}, {}, false, "camarasantos.sp.gov.br").emails).toEqual(["a@b.com"]);
-  });
-});
-
-describe("lotes, anexos e situação", () => {
-  it("rpLotes_ divide sem perder nem repetir", () => {
-    const emails = Array.from({ length: 990 }, (_, i) => `f${i}@x.com`);
-    const lotes = rp.rpLotes_(emails, 400);
-    expect(lotes.map((l) => l.length)).toEqual([400, 400, 190]);
-    expect(lotes.flat()).toEqual(emails);
-    expect(rp.rpLotes_([], 400)).toEqual([]);
-  });
+describe("anexos e situação", () => {
   it("rpIdsDoDrive_ entende link de arquivo, link com id= e o id sozinho", () => {
     const a = "1AbCdEfGhIjKlMnOpQrStUvWxYz012345", b = "1ZzZzEfGhIjKlMnOpQrStUvWxYz098765";
     expect(rp.rpIdsDoDrive_(`https://drive.google.com/file/d/${a}/view?usp=sharing\nhttps://drive.google.com/open?id=${b}\n${a}`)).toEqual([a, b]);
     expect(rp.rpIdsDoDrive_("TR.pdf")).toEqual([]);
   });
-  it("rpTotalNoProcesso_ conta cada fornecedor uma vez", () => {
-    expect(rp.rpTotalNoProcesso_({ "a@x.com": 1, "b@x.com": 1 }, ["b@x.com", "c@x.com"])).toBe(3);
-  });
-  it("rpSituacao_ avisa de anexo faltando, menos de 3 fornecedores e limite diário — e não cita endereço", () => {
-    const d: Destinatarios = { emails: ["a@x.com", "b@x.com"], doCadastro: 1, extras: 1, jaConsultados: 4, invalidos: 2, proprios: 0 };
-    const s = rp.rpSituacao_(d, 1, 0, 2, "01/12/2026 10:00");
-    expect(s).toMatch(/^RASCUNHO CRIADO em 01\/12\/2026 10:00: 2 destinatário\(s\) em 1 rascunho\(s\) \(1 da planilha de fornecedores, 1 extra\(s\)\)\./);
-    expect(s).toMatch(/4 já tinham recebido/);
-    expect(s).toMatch(/2 com e-mail devolvido/);
+  it("rpSituacao_ pede a cópia oculta, lembra a IN 65 e avisa de anexo faltando", () => {
+    const s = rp.rpSituacao_(0, "01/12/2026 10:00");
+    expect(s).toMatch(/^RASCUNHO CRIADO em 01\/12\/2026 10:00, sem destinatários\./);
     expect(s).toMatch(/SEM ANEXO/);
-    expect(s).toMatch(/menos de 3 fornecedores/);
-    expect(s).not.toMatch(/@/);
-    const grande: Destinatarios = { ...d, emails: Array.from({ length: 2001 }, (_, i) => `f${i}@x.com`) };
-    expect(rp.rpSituacao_(grande, 6, 2, 2001, "x")).toMatch(/3\.000 destinatários externos por dia/);
-    expect(rp.rpSituacao_(grande, 6, 2, 2001, "x")).not.toMatch(/SEM ANEXO|menos de 3/);
+    expect(s).toMatch(/CÓPIA OCULTA \(Cco\)/);
+    expect(s).toMatch(/IN 65\/2021 pede ao menos 3/);
+    expect(rp.rpSituacao_(2, "x")).not.toMatch(/SEM ANEXO/);
   });
 });
 
