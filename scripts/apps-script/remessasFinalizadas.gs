@@ -7,7 +7,8 @@
  * já estava etiquetado na instalação e para o que apareceu depois de o script ficar parado.
  *
  * Na mesma rodada grava a aba "Remessas_Usuarios": com quem está cada remessa chegada desde 16/11/2026, pelas
- * etiquetas das pessoas.
+ * etiquetas das pessoas. E a aba "Remessas_Motivos": por que o processo voltou, pelas etiquetas "Motivo/…" (etiqueta
+ * nova dentro de "Motivo" é lida sem mudar o script).
  *
  * INSTALAÇÃO (projeto "1. Classificação Emails", logado como compras@, serviço "Gmail API" ligado): colar este arquivo e
  * rodar `finalizadasInstalar` uma vez. SÓ LEITURA do Gmail.
@@ -20,6 +21,9 @@ var RF_PROP_ULTIMA = "FINALIZADAS_ULTIMA_RODADA";
 var RF_MINUTOS = 10;
 var RF_FOLGA_MIN = 60; // parado há mais que isto: a hora da primeira vista já não diz quando a etiqueta foi posta
 var RF_FUSO = "America/Sao_Paulo";
+var RF_ABA_MOTIVOS = "Remessas_Motivos";
+var RF_COL_MOTIVOS = ["ID do E-mail", "Motivos"];
+var RF_PREFIXO_MOTIVO = "motivo/";
 var RF_ABA_USUARIOS = "Remessas_Usuarios";
 var RF_COL_USUARIOS = ["ID do E-mail", "Usuários"];
 var RF_USUARIOS_DESDE = 1794798000; // 16/11/2026 00:00 em São Paulo, em segundos
@@ -79,6 +83,20 @@ function rfUsuariosLinhas_() {
   return Object.keys(nomes).map(function (id) { return [id, nomes[id].join("; ")]; });
 }
 
+/** Linhas [id do e-mail, "Motivo; Motivo"] das remessas com alguma etiqueta dentro de "Motivo". */
+function rfMotivosLinhas_() {
+  var remessas = rfIdsDasEtiquetas_([RF_ETIQUETAS[0]])[0];
+  var motivos = {};
+  (Gmail.Users.Labels.list("me").labels || []).filter(function (e) {
+    return e.name.toLowerCase().indexOf(RF_PREFIXO_MOTIVO) === 0;
+  }).sort(function (a, b) { return a.name.localeCompare(b.name); }).forEach(function (e) {
+    rfEmailsCom_([remessas, e.id]).forEach(function (id) {
+      (motivos[id] || (motivos[id] = [])).push(e.name.slice(RF_PREFIXO_MOTIVO.length));
+    });
+  });
+  return Object.keys(motivos).map(function (id) { return [id, motivos[id].join("; ")]; });
+}
+
 /** Grava por cima e só depois limpa a sobra: a plataforma nunca lê a aba vazia. */
 function rfGravar_(planilha, nome, colunas, linhas, carimbo) {
   var aba = planilha.getSheetByName(nome) || planilha.insertSheet(nome);
@@ -113,7 +131,9 @@ function finalizadasSincronizar() {
     // Depois das finalizadas: etiqueta de pessoa renomeada não pode parar a lista de quem está na Divisão.
     var usuarios = rfUsuariosLinhas_();
     rfGravar_(planilha, RF_ABA_USUARIOS, RF_COL_USUARIOS, usuarios, carimbo);
-    Logger.log("Remessas finalizadas: " + linhas.length + " | com usuário desde 16/11: " + usuarios.length);
+    var motivos = rfMotivosLinhas_();
+    rfGravar_(planilha, RF_ABA_MOTIVOS, RF_COL_MOTIVOS, motivos, carimbo);
+    Logger.log("Remessas finalizadas: " + linhas.length + " | com usuário desde 16/11: " + usuarios.length + " | com motivo: " + motivos.length);
   } finally {
     trava.releaseLock();
   }

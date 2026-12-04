@@ -165,3 +165,13 @@ que nunca respondem saíram.
   e sem mexer na aba que decide quem está na Divisão); (2) coluna na `Remessas_Finalizadas`: toda linha dela significa
   finalizada; (3) coluna nas abas de remessas: de hora em hora e mexe no histórico.
 - O horário mostrado na tela é o da leitura das etiquetas (pedido do usuário).
+
+### Motivos da volta (etiquetas criadas pelo usuário em 2026-12-04)
+
+- "Motivo/…" na remessa: TR Alterado, Correção da Pesquisa, Regular (volta esperada), Deserta ou Fracassada,
+  Orçamentos Vencidos ou Poucos. O script lê tudo o que estiver dentro de "Motivo": etiqueta nova não pede mudança.
+- **Abordagens:** (1) aba própria `Remessas_Motivos` no script de 10 minutos (escolhida); (2) lista fixa de nomes no
+  script: quebra a cada etiqueta nova ou renomeada; (3) coluna na ficha da planilha: de hora em hora e só na ficha.
+- Contagem: voltas (4ª passagem em diante). Só "Regular" = volta regular; qualquer outro motivo = com outro motivo.
+  Volta sem etiqueta é contada desde 16/11/2026. Os totais de voltas já existentes não mudam.
+- Onde aparece: "Processos na Divisão agora" (abaixo da passagem), tela 1 · Processos e ficha do processo na plataforma.

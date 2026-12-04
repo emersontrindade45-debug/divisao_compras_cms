@@ -138,7 +138,7 @@ function CotacaoEscolhida({ cotacao: c, atual, fornecedores, situacao, atualizad
   );
 }
 
-export function DetalheDaFicha({ ficha, cotacoes, fornecedores, cotacaoPedida, situacao, hoje, atualizado }: {
+export function DetalheDaFicha({ ficha, cotacoes, fornecedores, cotacaoPedida, situacao, hoje, atualizado, voltas }: {
   ficha: Ficha;
   cotacoes: Fonte<{ cotacoes: Cotacao[]; atualizadoEm: string | null }>;
   fornecedores: Fornecedores;
@@ -146,6 +146,7 @@ export function DetalheDaFicha({ ficha, cotacoes, fornecedores, cotacaoPedida, s
   situacao: string | null;
   hoje: string;
   atualizado: string | null;
+  voltas?: React.ReactNode;
 }) {
   const prazo = prazoDaFicha(ficha, hoje);
   const doProcesso = cotacoes.estado === "ok"
@@ -178,6 +179,8 @@ export function DetalheDaFicha({ ficha, cotacoes, fornecedores, cotacaoPedida, s
         <Numero titulo="Devoluções" valor={num(ficha.devolucoes)} descricao="da 4ª passagem em diante" atualizado={atualizado} />
         <Numero titulo="Cotações" valor={num(ficha.cotacoes)} descricao="rodadas de entrada e pedido" atualizado={atualizado} />
       </Numeros>
+
+      {voltas}
 
       {cotacoes.estado !== "ok" ? (
         <Indisponivel oque="Cotações" fonte={cotacoes} />

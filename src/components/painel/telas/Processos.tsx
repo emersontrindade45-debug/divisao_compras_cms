@@ -1,12 +1,21 @@
+import type { Atualizado } from "@/lib/domain/painel/atualizacao";
+import { INICIO_MOTIVOS, type resumirMotivosDaVolta } from "@/lib/domain/painel/motivosDaVolta";
 import { dataCurta } from "@/lib/domain/painel/periodo";
 import type { ResumoProcessos } from "@/lib/domain/painel/processos";
 import { Calendario, Fluxo } from "../echarts";
 import { num, pct } from "../formato";
 import { Barras, Deitadas, LinhaPercentual, Rosca } from "../graficos";
-import { Delta, Grade, Intro, Numero, Numeros, Vazio } from "../pecas";
+import type { Fonte } from "@/lib/indicadores/painelDivisao";
+import { Delta, Grade, Indisponivel, Intro, Numero, Numeros, Vazio } from "../pecas";
 import { Quadro } from "../Quadro";
 
-export function TelaProcessos({ resumo: r, inicio, de, atualizado }: { resumo: ResumoProcessos; inicio: string | null; de: string; atualizado: string | null }) {
+export function TelaProcessos({ resumo: r, motivos, inicio, de, atualizado }: {
+  resumo: ResumoProcessos;
+  motivos: Fonte<{ resumo: ReturnType<typeof resumirMotivosDaVolta> } & Atualizado>;
+  inicio: string | null;
+  de: string;
+  atualizado: string | null;
+}) {
   const { atual: a, anterior: b } = r;
   const categorias = r.categorias.map((c, i) => ({ ...c, cor: i }));
   return (
@@ -38,6 +47,14 @@ export function TelaProcessos({ resumo: r, inicio, de, atualizado }: { resumo: R
           tabela={{ colunas: ["Categoria", "Processos", "Voltaram"], linhas: r.categorias.map((c) => [c.rotulo, c.valor, c.voltaram]) }}>
           {a.processos ? <Fluxo categorias={r.categorias} /> : <Vazio />}
         </Quadro>
+        {motivos.estado !== "ok" ? (
+          <div className="lg:col-span-2"><Indisponivel oque="Motivos das voltas" fonte={motivos} /></div>
+        ) : (
+          <Quadro atualizado={motivos.atualizadoEm} titulo="Por que os processos voltaram" largo
+            explica={`Voltas do período: ${num(motivos.resumo.regulares)} regulares, ${num(motivos.resumo.comProblema)} com outro motivo, ${num(motivos.resumo.sem)} sem motivo (cobrado desde ${dataCurta(INICIO_MOTIVOS)})`}>
+            {motivos.resumo.porMotivo.length ? <Deitadas dados={motivos.resumo.porMotivo} cor={3} /> : <Vazio />}
+          </Quadro>
+        )}
         <Quadro atualizado={atualizado} titulo="Quais processos voltaram mais vezes" explica="8 primeiros · voltas no período">
           {r.maisVoltaram.length ? <Deitadas dados={r.maisVoltaram} cor={1} largura={150} /> : <Vazio />}
         </Quadro>
