@@ -3,24 +3,37 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { lerFinalizadas } from "../../../src/lib/domain/painel/naDivisao";
+import { lerUsuarios } from "../../../src/lib/domain/painel/usuarios";
 import { lerCarimbo } from "../../../src/lib/domain/painel/atualizacao";
 
-/** Gmail e planilha em memória; `finalizadas` muda entre as rodadas. */
+const PESSOAS = ["0. Helia", "1. Analistas", "2. Douglas", "3. Emerson", "Mari", "Lisandro"];
+type Celulas = string[][];
+
+/** Gmail e planilha em memória; `finalizadas` e `pessoas` (ids por etiqueta) mudam entre as rodadas. */
 function ambiente() {
-  const estado = { finalizadas: ["a", "b"], agora: Date.UTC(2026, 11, 4, 13, 0), celulas: null as string[][] | null };
-  const props: Record<string, string> = { COTACOES_METRICAS_ID: "x" };
-  const faixa = (l: number, c: number, n: number, m: number) => {
-    const r = {
-      getDisplayValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => estado.celulas![l - 1 + i]?.[c - 1 + j] ?? "")),
-      setValues: (v: string[][]) => { v.forEach((lin, i) => lin.forEach((x, j) => { (estado.celulas![l - 1 + i] ??= [])[c - 1 + j] = x; })); return r; },
-      clearContent: () => { for (let i = 0; i < n; i++) delete estado.celulas![l - 1 + i]; estado.celulas = estado.celulas!.filter(Boolean); return r; },
-      setNumberFormat: () => r,
-      setFontWeight: () => r,
-    };
-    return r;
+  const estado = {
+    finalizadas: ["a", "b"], pessoas: {} as Record<string, string[]>, semEtiqueta: "", agora: Date.UTC(2026, 11, 4, 13, 0),
+    abas: {} as Record<string, Celulas>, consultas: [] as string[],
+    get celulas() { return this.abas["Remessas_Finalizadas"]!; },
   };
-  const aba = {
-    getLastRow: () => estado.celulas!.length, getMaxRows: () => 1000, insertRowsAfter: () => undefined, setFrozenRows: () => undefined, getRange: faixa,
+  const props: Record<string, string> = { COTACOES_METRICAS_ID: "x" };
+  const criar = (nome: string) => {
+    estado.abas[nome] = [];
+    return abaDe(nome);
+  };
+  const abaDe = (nome: string) => {
+    const celulas = () => estado.abas[nome]!;
+    const faixa = (l: number, c: number, n: number, m: number) => {
+      const r = {
+        getDisplayValues: () => Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => celulas()[l - 1 + i]?.[c - 1 + j] ?? "")),
+        setValues: (v: Celulas) => { v.forEach((lin, i) => lin.forEach((x, j) => { (celulas()[l - 1 + i] ??= [])[c - 1 + j] = x; })); return r; },
+        clearContent: () => { for (let i = 0; i < n; i++) delete celulas()[l - 1 + i]; estado.abas[nome] = celulas().filter(Boolean); return r; },
+        setNumberFormat: () => r,
+        setFontWeight: () => r,
+      };
+      return r;
+    };
+    return { getLastRow: () => celulas().length, getMaxRows: () => 1000, insertRowsAfter: () => undefined, setFrozenRows: () => undefined, getRange: faixa };
   };
   class Agora extends Date { constructor() { super(estado.agora); } }
   const contexto = vm.createContext({
@@ -30,11 +43,15 @@ function ambiente() {
     Logger: { log: () => undefined },
     LockService: { getUserLock: () => ({ tryLock: () => true, releaseLock: () => undefined }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null, setProperty: (k: string, v: string) => { props[k] = v; } }) },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: () => (estado.celulas ? aba : null), insertSheet: () => { estado.celulas = []; return aba; } }) },
+    SpreadsheetApp: { openById: () => ({ getSheetByName: (n: string) => (estado.abas[n] ? abaDe(n) : null), insertSheet: criar }) },
     Utilities: { formatDate: (d: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(d).replace(",", "") },
     Gmail: { Users: {
-      Labels: { list: () => ({ labels: [{ id: "R", name: "REMESSAS" }, { id: "F", name: "5. Finalizados" }] }) },
-      Messages: { list: () => ({ messages: estado.finalizadas.map((id) => ({ id })) }) },
+      Labels: { list: () => ({ labels: ["REMESSAS", "5. Finalizados", ...PESSOAS].filter((n) => n !== estado.semEtiqueta).map((n) => ({ id: n, name: n })) }) },
+      Messages: { list: (_: string, o: { labelIds: string[]; q?: string }) => {
+        const etiqueta = o.labelIds[1]!;
+        if (o.q) estado.consultas.push(o.q);
+        return { messages: (etiqueta === "5. Finalizados" ? estado.finalizadas : estado.pessoas[etiqueta] ?? []).map((id) => ({ id })) };
+      } },
     } },
   });
   vm.runInContext(readFileSync(join(__dirname, "..", "remessasFinalizadas.gs"), "utf8"), contexto);
@@ -43,7 +60,11 @@ function ambiente() {
     const r = lerFinalizadas(estado.celulas!);
     return r.ok ? Object.fromEntries(r.finalizadas) : r.motivo;
   };
-  return { estado, rodar, lidas };
+  const usuarios = () => {
+    const r = lerUsuarios(estado.abas["Remessas_Usuarios"]!);
+    return r.ok ? Object.fromEntries(r.usuarios) : r.motivo;
+  };
+  return { estado, rodar, lidas, usuarios };
 }
 
 describe("remessas finalizadas", () => {
@@ -72,6 +93,25 @@ describe("remessas finalizadas", () => {
     a.rodar(0);
     a.estado.finalizadas = [];
     expect(() => a.rodar(10)).toThrow(/Nada foi alterado/);
+    expect(a.lidas()).toEqual({ a: "", b: "" });
+  });
+
+  it("grava com quem está cada remessa desde 01/12; 'Analistas' cede ao nome; quem perde a etiqueta sai", () => {
+    const a = ambiente();
+    a.estado.pessoas = { "3. Emerson": ["x"], "Mari": ["y"], "1. Analistas": ["y", "z"], "0. Helia": ["x"] };
+    a.rodar(0);
+    expect(a.usuarios()).toEqual({ x: ["Hélia", "Emerson"], y: ["Mari"], z: ["Analistas"] });
+    expect(new Set(a.estado.consultas)).toEqual(new Set([`after:${Date.parse("2026-12-01T00:00:00-03:00") / 1000}`]));
+    a.estado.pessoas = {};
+    a.rodar(10);
+    expect(a.usuarios()).toEqual({});
+    expect(lerCarimbo(a.estado.abas["Remessas_Usuarios"]!.slice(0, 1))).toBe("04/12/2026 às 10:10");
+  });
+
+  it("etiqueta de pessoa renomeada avisa, mas não impede a lista de finalizadas", () => {
+    const a = ambiente();
+    a.estado.semEtiqueta = "Mari";
+    expect(() => a.rodar(0)).toThrow(/Mari/);
     expect(a.lidas()).toEqual({ a: "", b: "" });
   });
 });

@@ -154,3 +154,13 @@ que nunca respondem saíram.
   que já estava etiquetado ou apareceu com o script parado.
 - Script: `scripts/apps-script/remessasFinalizadas.gs`, aba `Remessas_Finalizadas`.
 - Pedidos, consultados, orçamentos e prazo vêm de `Fichas_Base`.
+
+### Usuários da remessa (pedido do usuário, 2026-12-04)
+
+- A etiqueta da pessoa é posta na remessa que chega. Vale para remessas desde 01/12/2026.
+- Mari e Lisandro (e "1. Analistas" sozinha): analistas, fazendo ETP, TR e Edital. Hélia, Douglas e Emerson: o
+  processo veio para ajuste ou correção. "4. Pedro" não foi citada e não é lida.
+- **Abordagens:** (1) aba própria `Remessas_Usuarios`, gravada pelo script de 10 minutos (escolhida: sem gatilho novo
+  e sem mexer na aba que decide quem está na Divisão); (2) coluna na `Remessas_Finalizadas`: toda linha dela significa
+  finalizada; (3) coluna nas abas de remessas: de hora em hora e mexe no histórico.
+- O horário mostrado na tela é o da leitura das etiquetas (pedido do usuário).

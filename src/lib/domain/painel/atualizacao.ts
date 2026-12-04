@@ -20,11 +20,3 @@ export function lerCarimbo(linhas: string[][]): string | null {
   }
   return null;
 }
-
-const ordenavel = (c: string) => `${c.slice(6, 10)}${c.slice(3, 5)}${c.slice(0, 2)}${c.slice(-5)}`;
-
-/** Número que depende de várias fontes vale pela mais atrasada; sem uma delas, não há o que afirmar. */
-export function maisAntigo(...carimbos: (string | null)[]): string | null {
-  if (carimbos.some((c) => c === null)) return null;
-  return (carimbos as string[]).sort((a, b) => ordenavel(a).localeCompare(ordenavel(b)))[0] ?? null;
-}

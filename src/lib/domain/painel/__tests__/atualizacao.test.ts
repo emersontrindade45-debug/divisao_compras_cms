@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lerCarimbo, maisAntigo } from "../atualizacao";
+import { lerCarimbo } from "../atualizacao";
 
 describe("hora da última atualização", () => {
   it("lê os formatos que os scripts gravam", () => {
@@ -13,11 +13,5 @@ describe("hora da última atualização", () => {
     expect(lerCarimbo([])).toBeNull();
     expect(lerCarimbo([["mensagemId", "data"], ["x", "03/12/2026 10:00"]])).toBeNull();
     expect(lerCarimbo([["Atualizado em", "03/12/2026"]])).toBeNull();
-  });
-
-  it("com várias fontes vale a mais atrasada, e uma sem carimbo impede a afirmação", () => {
-    expect(maisAntigo("01/01/2027 às 08:00", "31/12/2026 às 23:00")).toBe("31/12/2026 às 23:00");
-    expect(maisAntigo("03/12/2026 às 10:00", "03/12/2026 às 09:59")).toBe("03/12/2026 às 09:59");
-    expect(maisAntigo("03/12/2026 às 10:00", null)).toBeNull();
   });
 });

@@ -5,6 +5,9 @@ import type { Ficha } from "@/lib/domain/painel/fichas";
 import type { PassagemFinalizada, ProcessoNaDivisao } from "@/lib/domain/painel/naDivisao";
 import { dataCurta } from "@/lib/domain/painel/periodo";
 import { CATEGORIAS_PROCESSO, voltou } from "@/lib/domain/painel/processos";
+import {
+  atribuicao, EQUIPE_DE_AJUSTE, INICIO_USUARIOS, resumirUsuarios, type Usuarios,
+} from "@/lib/domain/painel/usuarios";
 import type { Fonte } from "@/lib/indicadores/painelDivisao";
 import { num } from "../formato";
 import { Deitadas } from "../graficos";
@@ -18,10 +21,11 @@ const processo = (n: string) => <Link key={n} href={linkDaFicha(n)} className="f
 const chegada = (p: { data: string; hora: string }) => `${dataCurta(p.data)}${p.hora ? ` ${p.hora}` : ""}`;
 const tempo = (dias: number) => (dias === 0 ? "menos de 1 dia útil" : dias === 1 ? "1 dia útil" : `${dias} dias úteis`);
 
-export function TelaAgora({ hoje, divisao, fichas }: {
+export function TelaAgora({ hoje, divisao, fichas, usuarios }: {
   hoje: string;
   divisao: Fonte<{ lista: ProcessoNaDivisao[]; finalizadas: PassagemFinalizada[] } & Atualizado>;
   fichas: Fonte<{ fichas: Ficha[] } & Atualizado>;
+  usuarios: Fonte<{ usuarios: Usuarios } & Atualizado>;
 }) {
   const titulo = (
     <Intro titulo="Processos na Divisão agora">
@@ -32,6 +36,13 @@ export function TelaAgora({ hoje, divisao, fichas }: {
   const { lista, finalizadas, atualizadoEm } = divisao;
   const ficha = new Map(fichas.estado === "ok" ? fichas.fichas.map((f) => [f.processo, f]) : []);
   const recentes = lista.filter((p) => p.dias <= DIAS_RECEM_CHEGADO).length;
+  const nomes = usuarios.estado === "ok" ? usuarios.usuarios : null;
+  const porUsuario = nomes ? resumirUsuarios(lista, nomes) : null;
+  const desde = dataCurta(INICIO_USUARIOS);
+  const quem = (p: { data: string; idEmail: string | null }) => {
+    const a = nomes && atribuicao(p, nomes);
+    return { nomes: a?.nomes.join(", ") || "–", motivo: a?.motivo ?? "–" };
+  };
   return (
     <>
       {titulo}
@@ -41,21 +52,39 @@ export function TelaAgora({ hoje, divisao, fichas }: {
         <Numero titulo="Estão há mais tempo" valor={num(lista.length - recentes)} descricao={`mais de ${DIAS_RECEM_CHEGADO} dias úteis`} atualizado={atualizadoEm} />
         <Numero titulo="Voltaram além do normal" valor={num(lista.filter(voltou).length)} descricao="4ª passagem ou mais" atualizado={atualizadoEm} />
       </Numeros>
+      {porUsuario && (
+        <Numeros>
+          <Numero titulo="Com analistas" valor={num(porUsuario.analise)} descricao={`ETP, TR e Edital · desde ${desde}`} atualizado={atualizadoEm} />
+          <Numero titulo="Em ajuste ou correção" valor={num(porUsuario.ajuste)} descricao={`${EQUIPE_DE_AJUSTE.join(", ")} · desde ${desde}`} atualizado={atualizadoEm} />
+          <Numero titulo="Sem usuário etiquetado" valor={num(porUsuario.sem)} descricao={`chegaram desde ${desde}`} atualizado={atualizadoEm} />
+        </Numeros>
+      )}
+      {usuarios.estado !== "ok" && <Indisponivel oque="Usuários de cada processo" fonte={usuarios} />}
       {fichas.estado !== "ok" && <Indisponivel oque="Pedidos e orçamentos de cada processo" fonte={fichas} />}
       <Grade>
-        <Quadro atualizado={atualizadoEm} titulo="Quais processos estão na Divisão" explica="Os que chegaram por último primeiro; clique no número para ver a ficha" largo>
+        <Quadro atualizado={atualizadoEm} titulo="Quais processos estão na Divisão" explica={`Os que chegaram por último primeiro; usuários a partir de ${desde}; clique no número para ver a ficha`} largo>
           {lista.length ? (
             <Tabela
               inteira
-              colunas={["Processo", "Tipo de compra", "Chegou em", "Está há", "Passagem", "Pedidos", "Consultados", "Orçamentos", "Responder até"]}
+              colunas={["Processo", "Com quem está", "Chegou em", "Está há", "Passagem", "Pedidos", "Consultados", "Orçamentos", "Responder até"]}
               linhas={lista.map((p) => {
                 const f = ficha.get(p.processo);
-                return [processo(p.processo), p.categoria, chegada(p), tempo(p.dias), `${p.ordem}ª`,
-                  f?.situacaoAtual ?? "–", f ? f.consultados : "–", f ? f.orcamentos : "–", f?.responderAte || "–"];
+                const u = quem(p);
+                const comQuem = (
+                  <span key="u">{u.nomes !== "–" && <span className="block font-medium">{u.nomes}</span>}<span className="block text-xs text-muted-foreground">{u.motivo}</span></span>
+                );
+                const numero = <span key="p">{processo(p.processo)}<span className="block text-xs text-muted-foreground">{p.categoria}</span></span>;
+                return [numero, comQuem, chegada(p), tempo(p.dias), `${p.ordem}ª`,
+                  <span key="s" className="block min-w-36 whitespace-normal">{f?.situacaoAtual ?? "–"}</span>, f ? f.consultados : "–", f ? f.orcamentos : "–", f?.responderAte || "–"];
               })}
             />
           ) : <p className="py-6 text-center text-sm text-muted-foreground">Nenhum processo na Divisão agora.</p>}
         </Quadro>
+        {porUsuario && porUsuario.consideradas > 0 && (
+          <Quadro atualizado={atualizadoEm} titulo="Com quem estão" explica={`Processos na Divisão que chegaram desde ${desde}; com duas pessoas, conta para cada uma`} largo>
+            <Deitadas dados={porUsuario.porNome} cor={1} />
+          </Quadro>
+        )}
         {lista.length > 0 && (
           <Quadro atualizado={atualizadoEm} titulo="De que tipo são" explica="Processos na Divisão por tipo de compra" largo>
             <Deitadas dados={CATEGORIAS_PROCESSO.map((c) => ({ rotulo: c, valor: lista.filter((p) => p.categoria === c).length }))} />
@@ -64,8 +93,8 @@ export function TelaAgora({ hoje, divisao, fichas }: {
         <Quadro atualizado={atualizadoEm} titulo="Finalizados por último" explica="Quanto tempo cada passagem ficou na Divisão" largo>
           {finalizadas.length ? (
             <Tabela
-              colunas={["Processo", "Chegou em", "Finalizado em", "Ficou"]}
-              linhas={finalizadas.slice(0, RECENTES).map((p) => [processo(p.processo), chegada(p), p.finalizadaEm, tempo(p.dias)])}
+              colunas={["Processo", "Com quem", "Chegou em", "Finalizado em", "Ficou"]}
+              linhas={finalizadas.slice(0, RECENTES).map((p) => [processo(p.processo), quem(p).nomes, chegada(p), p.finalizadaEm, tempo(p.dias)])}
             />
           ) : <p className="py-6 text-center text-sm text-muted-foreground">Aparece conforme novas remessas forem etiquetadas.</p>}
         </Quadro>
