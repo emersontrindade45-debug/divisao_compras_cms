@@ -10,7 +10,7 @@ import { TelaPedidos } from "@/components/painel/telas/Pedidos";
 import { TelaProcessos } from "@/components/painel/telas/Processos";
 import { TelaResumo } from "@/components/painel/telas/Resumo";
 import { requireAuth } from "@/lib/auth/rbac";
-import { maisAntigo, type Atualizado } from "@/lib/domain/painel/atualizacao";
+import { type Atualizado } from "@/lib/domain/painel/atualizacao";
 import { finalizadasRecentes, naDivisao, type PassagemFinalizada, type ProcessoNaDivisao } from "@/lib/domain/painel/naDivisao";
 import { resumirLicitacoes } from "@/lib/domain/painel/licitacoes";
 import { resumirMotivos } from "@/lib/domain/painel/motivos";
@@ -19,7 +19,7 @@ import { hojeEmSp, intervalo, lerEstado, type EstadoPeriodo, type Periodo } from
 import { resumirProcessos } from "@/lib/domain/painel/processos";
 import { carregarOrcamentos } from "@/lib/indicadores/fornecedores";
 import {
-  carregarFichas, carregarFinalizadas, carregarLicitacoes, carregarMotivos, carregarPedidos, carregarProcessos, type Fonte,
+  carregarFichas, carregarFinalizadas, carregarLicitacoes, carregarMotivos, carregarPedidos, carregarProcessos, carregarUsuarios, type Fonte,
 } from "@/lib/indicadores/painelDivisao";
 
 type Parametros = ParametrosDaPlataforma & { aba?: string; periodo?: string; passo?: string; de?: string; ate?: string };
@@ -38,7 +38,8 @@ async function carregarDivisao(hoje: string): Promise<Fonte<{ lista: ProcessoNaD
     estado: "ok",
     lista: naDivisao(processos.passagens, etiquetas.finalizadas, hoje),
     finalizadas: finalizadasRecentes(processos.passagens, etiquetas.finalizadas),
-    atualizadoEm: maisAntigo(processos.atualizadoEm, etiquetas.atualizadoEm),
+    // pedido do usuário: o horário mostrado é o da leitura das etiquetas (a cada 10 min)
+    atualizadoEm: etiquetas.atualizadoEm,
   };
 }
 
@@ -66,8 +67,8 @@ async function Tela({ aba, estado, periodo, hoje }: { aba: Aba; estado: EstadoPe
     return <TelaLicitacoes resumo={resumirLicitacoes(f, periodo)} inicio={f.inicio} de={periodo.de} atualizado={f.atualizadoEm} />;
   }
   if (aba === "agora") {
-    const [divisao, fichas] = await Promise.all([carregarDivisao(hoje), carregarFichas()]);
-    return <TelaAgora hoje={hoje} divisao={divisao} fichas={fichas} />;
+    const [divisao, fichas, usuarios] = await Promise.all([carregarDivisao(hoje), carregarFichas(), carregarUsuarios()]);
+    return <TelaAgora hoje={hoje} divisao={divisao} fichas={fichas} usuarios={usuarios} />;
   }
   const [processos, pedidos, licitacoes, divisao] = await Promise.all([
     carregarProcessos(), carregarPedidos(), carregarLicitacoes(), carregarDivisao(hoje),
