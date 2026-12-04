@@ -186,7 +186,7 @@ export class MensagemFalsa {
   getSubject(): string { return this.d.assunto; }
   getDate(): Date { return new Date(this.d.data); }
   getPlainBody(): string { return this.d.corpo; }
-  getAttachments(): { getName: () => string }[] { return (this.d.anexos ?? []).map((n) => ({ getName: () => n })); }
+  getAttachments(): { getName: () => string; getSize: () => number }[] { return (this.d.anexos ?? []).map((n) => ({ getName: () => n, getSize: () => 1000 })); }
   getHeader(nome: string): string { return this.d.cabecalhos?.[nome] ?? ""; }
   getThread(): FioFalso { return this.fio; }
 }

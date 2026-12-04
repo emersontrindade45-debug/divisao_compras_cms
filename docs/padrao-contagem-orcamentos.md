@@ -15,19 +15,29 @@ Não é a mesma medida de `Resumo` e `Por mês`, que contam consultas respondida
 Até **26/11/2026 12:42:47** (Brasília) a contagem está fechada: o contador não reavalia nem apaga linha antiga da
 `Base_Orcamentos`. A base antiga serve para reconhecer correção de um orçamento entregue antes do corte.
 
-## Etiquetas (os nomes não podem mudar sem mudar o contador)
+## Camadas, por mensagem (aprovado em 04/12/2026)
 
-| Etiqueta na conversa | Efeito |
-|---|---|
-| `Orçamento` | todo anexo de documento (PDF, Word, Excel, ODT) do fornecedor conta; sem documento na conversa, conta a primeira mensagem do fornecedor |
-| `Recusa`, `Dúvida`, `Confirmação` | só conta documento cujo nome indique orçamento ou proposta, e sem recusa no corpo |
-| `Ruído - Marketing` | nada conta |
-| `Orçamento` junto com uma das três | vale a regra sem etiqueta, mensagem por mensagem |
-| nenhuma das acima | vale a regra sem etiqueta |
-| `Processos/N-AAAA` | define o processo; com duas ou mais, ou nenhuma, vale o número no assunto; sem número, a conversa |
+Os nomes das etiquetas são contrato: não podem mudar sem mudar o contador.
 
-**Regra sem etiqueta:** documento anexo + corpo sem frase de recusa + (palavra de orçamento no nome do anexo, ou
-resposta numa conversa com e-mail nosso anterior e anexo que não seja certidão, catálogo e semelhantes).
+| Camada | O que o e-mail tem | Efeito |
+|---|---|---|
+| 1 | etiqueta `Orçamento` | conta, com ou sem anexo |
+| 2 | `Recusa`, `Dúvida` ou `Confirmação` | não conta, mesmo com anexo chamado orçamento |
+| 2 | `Ruído - Marketing` | não conta |
+| 3 | nenhuma delas, ou `Orçamento` junto com uma contrária no mesmo e-mail | regra abaixo |
+
+**Regra (camada 3):** documento anexo + corpo sem frase de recusa + (palavra de orçamento no nome do anexo, ou
+resposta numa conversa com e-mail nosso anterior e anexo que não seja certidão, catálogo e semelhantes). Anexo que
+nós enviamos na conversa e voltou igual (mesmo nome e tamanho: o TR e o modelo num encaminhamento) não é documento.
+
+`Processos/N-AAAA` define o processo; com duas ou mais, ou nenhuma, vale o número no assunto; sem número, a conversa.
+
+As mesmas etiquetas mandam no desfecho das consultas (`Consultas`, `Por mês`, `Resumo`).
+
+## Serviço "Gmail API"
+
+Ler a etiqueta de cada e-mail exige o serviço avançado **Gmail API** no projeto Apps Script (Serviços → + → Gmail
+API). Sem ele o registro mostra `ATENÇÃO` e vale só a etiqueta da conversa inteira.
 
 ## Prazos e limites
 
@@ -35,10 +45,13 @@ resposta numa conversa com e-mail nosso anterior e anexo que não seja certidão
   35 minutos.
 - Etiqueta aplicada ou trocada é reconsiderada por 7 dias; `Orçamento` é relida sempre (100 conversas mais recentes).
 - Orçamento escrito só no corpo conta apenas com a etiqueta `Orçamento`.
-- A etiqueta é da conversa inteira: numa conversa com vários fornecedores, `Orçamento` vale para os anexos de todos.
+- Etiqueta posta à mão com a visualização em conversa vale para todos os e-mails dela; para marcar um só, abrir o
+  e-mail e usar o menu dele ou desligar a visualização em conversa.
 
 ## Instalação
 
-1. Colar `orcamentosEntregues.gs` no projeto Apps Script das cotações, substituindo a versão anterior.
+1. Ligar o serviço "Gmail API" e colar `orcamentosEntregues.gs`, `cotacoesAuto.gs` e `metricasCentral.gs` no projeto
+   Apps Script das cotações, substituindo as versões anteriores.
 2. **Não** existe mais `orcamentosAntigos`. Rodar `orcamentosDesdeOCorte` até aparecer `TERMINOU`.
 3. Rodar `instalarAcionadorOrcamentos` uma vez.
+4. Rodar `cotacoesRecalcular`.

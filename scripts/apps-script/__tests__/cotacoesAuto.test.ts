@@ -301,7 +301,7 @@ describe("caConsolidar_", () => {
     expect(r.geral.respostasInternas).toBe(1);
     expect(r.geral.devolucoesSemEnvio).toBe(1);
     expect(r.geral.motivos).toEqual({ regiao: 1 });
-    expect(r.geral.origens).toEqual({ regra: 1, codigo: 1, flow: 0 });
+    expect(r.geral.origens).toEqual({ etiqueta: 0, regra: 1, codigo: 1, flow: 0 });
   });
 
   it("orçamento vence a resposta anterior e a data é a do orçamento", () => {

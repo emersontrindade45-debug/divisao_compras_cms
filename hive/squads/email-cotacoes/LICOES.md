@@ -33,3 +33,6 @@ Transversal no CLAUDE.md da raiz: §9.3 (o sistema não envia e-mail de cotaçã
 156. Código numérico lido do texto livre confunde-se com marcador de lista: o texto simples do Gmail põe "1." sozinho numa linha. Número só vale se não houver o item seguinte depois; conferir contra e-mails reais quantas vezes o código disparou.
 157. Aba derivada da planilha é apagada antes de regravada (`caEscrever_`: limpa, grava o cabeçalho, depois as linhas). Quem lê trata "só cabeçalho" como indisponível (nunca zero) e não põe no cache.
 158. Cota do Apps Script vale também para rascunho: mensagem com mais de 50 destinatários (Para+CC+CCO) é recusada por `GmailApp.createDraft`. Antes de montar destinatários ou lotes por script, conferir a página de cotas.
+
+## Orçamentos e rodadas
+160. Resposta encaminhada devolve os NOSSOS anexos (TR, "Modelo_Orçamento"): não são orçamento. Ao contar orçamento, excluir anexo com o nome dos que enviamos e respeitar a etiqueta Recusa/Dúvida; processo que volta à Divisão se conta por rodada (remessa → pedido → respostas), nunca somado.

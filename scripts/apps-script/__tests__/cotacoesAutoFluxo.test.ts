@@ -563,3 +563,52 @@ describe("instalação", () => {
     expect(google.gatilhos.map((g) => g.funcao).sort()).toEqual(["cotacoesSincronizar", "rascunhoAoEditar"]);
   });
 });
+
+describe("etiqueta de cada e-mail (serviço Gmail API) manda no desfecho", () => {
+  const comEtiquetas = (porEtiqueta: Record<string, string[]>) => {
+    montar();
+    const nomes = Object.keys(porEtiqueta);
+    google.servicos.Gmail = {
+      Users: {
+        Labels: { list: () => ({ labels: nomes.map((name, i) => ({ id: `L${i}`, name })) }) },
+        // Uma mensagem por página: prova que a paginação é seguida até o fim.
+        Messages: {
+          list: (_: string, o: { labelIds: string[]; pageToken?: string }) => {
+            const ids = porEtiqueta[nomes[Number(o.labelIds[0]!.slice(1))]!]!;
+            const i = Number(o.pageToken ?? 0);
+            return { messages: ids.slice(i, i + 1).map((id) => ({ id })), nextPageToken: i + 1 < ids.length ? String(i + 1) : undefined };
+          },
+        },
+      },
+    };
+    projeto = carregarProjeto<Projeto>(google, NOMES);
+  };
+  const desfecho = (email: string) => {
+    const l = metricas().aba("Consultas").linhas().find((x) => x[4] === email && x[0] === "92/2026")!;
+    return [l[10], l[12]];
+  };
+
+  it("Recusa vence o PDF anexo; Orçamento vale sem anexo", () => {
+    comEtiquetas({ Recusa: ["m2"], "Orçamento": ["outra", "m7"] });
+    projeto.cotacoesSincronizar();
+    expect(desfecho("vendas@alfa.com.br")).toEqual(["negativa", "etiqueta"]);
+    expect(desfecho("zeta@zeta.com.br")).toEqual(["orcamento", "etiqueta"]);
+    const resumo = Object.fromEntries(metricas().aba("Resumo").celulas.map((l) => [String(l[0]).trim(), l[1]]));
+    expect(resumo["Consultas respondidas, classificadas pela etiqueta do e-mail"]).toBe(2);
+  });
+
+  it("sem o serviço ligado, avisa no registro e segue pela regra", () => {
+    projeto.cotacoesSincronizar();
+    expect(desfecho("vendas@alfa.com.br")).toEqual(["orcamento", "regra"]);
+    expect(google.registros.some((r) => r.includes("serviço \"Gmail API\" desligado"))).toBe(true);
+  });
+
+  it("o nosso PDF devolvido pelo fornecedor não vira orçamento", () => {
+    const envio = google.fios.find((f) => f.id === "f1")!;
+    const dados = (i: number) => (envio.mensagens[i] as unknown as { d: { anexos?: string[] } }).d;
+    dados(0).anexos = ["TR 26-11-26.pdf"];
+    dados(1).anexos = ["TR 26-11-26.pdf"];
+    projeto.cotacoesSincronizar();
+    expect(metricas().aba("Base_Respostas").linhas().find((l) => l[0] === "m2")![8]).toBe("0");
+  });
+});

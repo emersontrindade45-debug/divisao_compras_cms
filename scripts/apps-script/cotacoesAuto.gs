@@ -308,12 +308,43 @@ function caLerFlow_(linhas) {
   return { porId: porId, validas: validas };
 }
 
+var CA_ETIQUETAS_CLASSE = ["Orçamento", "Recusa", "Dúvida", "Confirmação", "Ruído - Marketing"];
+
 /**
- * Classe final de UMA resposta humana. Precedência: orçamento das regras (PDF ou "segue orçamento") >
+ * O que as etiquetas DA MENSAGEM decidem. Camada 1: "Orçamento". Camada 2: "Recusa", "Dúvida", "Confirmação",
+ * marketing. "" = sem veredito, seguem as regras: sem etiqueta, ou "Orçamento" junto com uma contrária (é o
+ * que sobra quando a etiqueta é posta na conversa inteira).
+ */
+function caVeredito_(etiquetas) {
+  var tem = function (nome) { return (etiquetas || []).indexOf(nome) !== -1; };
+  var contra = tem("Recusa") ? "recusa" : tem("Dúvida") ? "duvida" : tem("Confirmação") ? "confirmacao" : "";
+  if (tem("Orçamento")) return contra ? "" : "orcamento";
+  return contra || (tem("Ruído - Marketing") ? "marketing" : "");
+}
+
+/**
+ * Identidade de um anexo: nome sem acento e pontuação + tamanho. Quem encaminha o nosso pedido devolve o TR e o
+ * modelo (o nome muda na barra do número, o conteúdo não). Modelo PREENCHIDO tem outro tamanho e continua valendo.
+ */
+function caChaveAnexo_(nome, tamanho) {
+  return String(nome || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "") + "|" + tamanho;
+}
+
+/**
+ * Classe final de UMA resposta humana. Primeiro a etiqueta da mensagem (`r.etiqueta`, de caVeredito_). Sem ela,
+ * a precedência: orçamento das regras (PDF ou "segue orçamento") >
  * código 1–6 > recusa das regras > dúvida das regras > o que o flow disse (só onde as regras não acharam
  * sinal). O flow também completa o motivo/tema quando concorda com a regra. `origem` registra quem decidiu.
  */
 function caClasseFinal_(r, f) {
+  var porEtiqueta = function (classe, detalhe) { return { classe: classe, detalhe: detalhe, origem: "etiqueta" }; };
+  if (r.etiqueta === "orcamento") return porEtiqueta("orcamento", "");
+  if (r.etiqueta === "recusa") {
+    var dito = f && f.tipo === "negativa" ? f.motivo : "";
+    return porEtiqueta("negativa", r.codigo || (dito !== "sem_motivo" && dito) || r.motivoTexto || dito);
+  }
+  if (r.etiqueta === "duvida") return porEtiqueta("duvida", (f && f.tipo === "duvida" && f.tema) || caSoTema_(r.motivoTexto));
+  if (r.etiqueta) return porEtiqueta("outra", "");
   if (r.classeRegra === "orcamento") return { classe: "orcamento", detalhe: "", origem: "regra" };
   if (r.codigo) return { classe: "negativa", detalhe: r.codigo, origem: "codigo" };
   if (r.classeRegra === "recusa") {
@@ -360,7 +391,7 @@ function caConsolidar_(envios, respostas, devolucoes, hoje, flowPorId) {
   var pares = {}, ordem = [], indiceEndereco = {};
   var geral = {
     emails: envios.length, emailsNoPadrao: 0, pares: 0, enderecos: 0, desfechos: caContagem_(),
-    motivos: {}, temas: {}, origens: { regra: 0, codigo: 0, flow: 0 },
+    motivos: {}, temas: {}, origens: { etiqueta: 0, regra: 0, codigo: 0, flow: 0 },
     respostasHumanas: 0, respostasAutomaticas: 0, respostasInternas: 0, respostasSemDestinatario: 0,
     flowLigadas: 0, devolucoesSemEnvio: 0, medianaDiasOrcamento: "",
   };
@@ -594,7 +625,7 @@ function caPorAno_(envios, pares, foraDoCadastro) {
   function ano(a) {
     return por[a] = por[a] || {
       emails: 0, emailsNoPadrao: 0, pares: 0, enderecos: 0, fora: 0, desfechos: caContagem_(), motivos: {}, temas: {},
-      origens: { regra: 0, codigo: 0, flow: 0 }, dias: [], vistos: {}, medianaDiasOrcamento: "",
+      origens: { etiqueta: 0, regra: 0, codigo: 0, flow: 0 }, dias: [], vistos: {}, medianaDiasOrcamento: "",
     };
   }
   envios.forEach(function (e) {
@@ -799,7 +830,16 @@ function caEtapaRespostas_(planilha, inicio, relato, dias, indices) {
     var envs = enviosPorFio[fioId].sort(function (a, b) { return a.data.getTime() - b.data.getTime(); });
     var mensagens = lvComTentativas_(relato, "resposta " + fioId, function () { return GmailApp.getThreadById(fioId).getMessages(); });
     if (!mensagens) continue;
-    var linhas = [], motivos = [];
+    var linhas = [], motivos = [], nossos = null;
+    var anexosNossos = function () {
+      if (nossos) return nossos;
+      nossos = {};
+      mensagens.forEach(function (m) {
+        if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return;
+        m.getAttachments({ includeInlineImages: false }).forEach(function (a) { nossos[caChaveAnexo_(a.getName(), a.getSize())] = 1; });
+      });
+      return nossos;
+    };
     mensagens.forEach(function (m) {
       var data = m.getDate();
       var remetente = enderecos_(m.getFrom())[0] || "";
@@ -821,7 +861,7 @@ function caEtapaRespostas_(planilha, inicio, relato, dias, indices) {
           if (peloCnpj) ligacao = { tipo: "cnpj", destinatario: peloCnpj };
         }
         pdfs = m.getAttachments({ includeInlineImages: false })
-          .filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()); }).length;
+          .filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()) && !anexosNossos()[caChaveAnexo_(a.getName(), a.getSize())]; }).length;
         var recusa = provavelRecusa_(proprio);
         var sug = sugestoesDoTexto_(proprio, recusa);
         classe = lvClasse_(pdfs, recusa, sug.provavelOrcamento, sug.provavelDuvida);
@@ -880,7 +920,32 @@ function caEtapaDevolucoes_(planilha, inicio, relato, dias) {
 
 // ------------------------------------------------------------------ etapa 4: abas derivadas e espelho
 
+/**
+ * id da mensagem → etiquetas de classe DELA, desde `desdeMs`. O GmailApp só dá as etiquetas da conversa; por
+ * mensagem exige o serviço avançado "Gmail API" (editor do Apps Script → Serviços → +). Sem ele devolve null.
+ */
+function caEtiquetasPorMensagem_(desdeMs) {
+  if (typeof Gmail === "undefined") {
+    Logger.log("ATENÇÃO: serviço \"Gmail API\" desligado. As etiquetas de cada e-mail NÃO estão sendo lidas (Serviços → + → Gmail API).");
+    return null;
+  }
+  var porId = {};
+  (Gmail.Users.Labels.list("me").labels || []).forEach(function (etiqueta) {
+    if (CA_ETIQUETAS_CLASSE.indexOf(etiqueta.name) === -1) return;
+    var pagina = null;
+    do {
+      var opcoes = { labelIds: [etiqueta.id], q: "after:" + Math.floor(desdeMs / 1000), maxResults: 500 };
+      if (pagina) opcoes.pageToken = pagina;
+      var r = Gmail.Users.Messages.list("me", opcoes);
+      (r.messages || []).forEach(function (m) { (porId[m.id] = porId[m.id] || []).push(etiqueta.name); });
+      pagina = r.nextPageToken;
+    } while (pagina);
+  });
+  return porId;
+}
+
 function caCarregarEConsolidar_(planilha, hoje) {
+  var porMensagem = caEtiquetasPorMensagem_(CA_CORTE_MS) || {};
   var dests = {};
   lvLer_(lvAba_(planilha, CA_ABA_DEST, CA_COL_DEST), 2).forEach(function (l) { (dests[l[0]] = dests[l[0]] || []).push(String(l[1])); });
   var envios = lvLer_(lvAba_(planilha, CA_ABA_ENVIOS, CA_COL_ENVIOS), CA_COL_ENVIOS.length).map(function (l) {
@@ -892,7 +957,10 @@ function caCarregarEConsolidar_(planilha, hoje) {
   var motivos = typeof caLerMotivos_ === "function" ? caLerMotivos_(planilha) : {};
   var respostas = lvLer_(lvAba_(planilha, CA_ABA_RESP, CA_COL_RESP), CA_COL_RESP.length).map(function (l) {
     var m = motivos[String(l[0])];
-    return { id: String(l[0]), envioId: String(l[2]), data: new Date(l[3]), tipo: String(l[4]), destinatario: String(l[7]),
+    var data = new Date(l[3]);
+    // Antes do corte é histórico: etiqueta posta depois não reescreve o que já foi contado.
+    return { id: String(l[0]), envioId: String(l[2]), data: data, tipo: String(l[4]), destinatario: String(l[7]),
+      etiqueta: data.getTime() >= CA_CORTE_MS ? caVeredito_(porMensagem[String(l[0])]) : "",
       classeRegra: m ? m.classeRegra : String(l[9]), codigo: String(l[10]), motivoTexto: m ? m.motivo : "" };
   });
   var devolucoes = lvLer_(lvAba_(planilha, CA_ABA_DEV, CA_COL_DEV), 6).map(function (l) {
@@ -1015,6 +1083,7 @@ function caEscreverResumo_(planilha, r, nFora, anual) {
   Object.keys(g.temas).sort().forEach(function (n) { linha("    " + n, g.temas[n], function (x) { return x.temas[n] || 0; }); });
   texto("");
   titulo("BASTIDORES", false);
+  linha("Consultas respondidas, classificadas pela etiqueta do e-mail", g.origens.etiqueta, function (x) { return x.origens.etiqueta; });
   linha("Consultas respondidas, classificadas pela regra do script", g.origens.regra, function (x) { return x.origens.regra; });
   linha("Consultas respondidas, classificadas pelo número 1–6 digitado pelo fornecedor", g.origens.codigo, function (x) { return x.origens.codigo; });
   linha("Consultas respondidas, classificadas pelo flow (Gemini)", g.origens.flow, function (x) { return x.origens.flow; });
