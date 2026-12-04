@@ -7,7 +7,7 @@ import { requireAuth } from "@/lib/auth/rbac";
 import { buscarFichas, chaveDigitada } from "@/lib/domain/painel/fichas";
 import { hojeEmSp } from "@/lib/domain/painel/periodo";
 import {
-  carregarCotacoesDasFichas, carregarFichas, carregarFornecedoresDasFichas, carregarMotivosDaVolta, carregarProcessos,
+  carregarCotacoesDasFichas, carregarDetalhesDosRetornos, carregarFichas, carregarFornecedoresDasFichas, carregarMotivosDaVolta, carregarProcessos,
 } from "@/lib/indicadores/painelDivisao";
 
 type Parametros = { q?: string; processo?: string; cotacao?: string; situacao?: string };
@@ -37,7 +37,14 @@ export default async function FichasPage({ searchParams }: { searchParams: Promi
           fornecedores={await carregarFornecedoresDasFichas()}
           cotacaoPedida={Number(p.cotacao) || null}
           situacao={p.situacao ?? null}
-          voltas={<VoltasDoProcesso processo={ficha.processo} passagens={await carregarProcessos()} motivos={await carregarMotivosDaVolta()} />}
+          voltas={
+            <VoltasDoProcesso
+              processo={ficha.processo}
+              passagens={await carregarProcessos()}
+              motivos={await carregarMotivosDaVolta()}
+              detalhes={await carregarDetalhesDosRetornos()}
+            />
+          }
           hoje={hoje}
           atualizado={fichas.atualizadoEm}
         />
