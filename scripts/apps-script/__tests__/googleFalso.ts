@@ -91,6 +91,13 @@ export class FaixaFalsa {
     const vazias = this.ler().map((l) => l.map((v) => (v === "" ? false : v)));
     return this.setValues(vazias);
   }
+  clearContent(): this {
+    for (let i = 0; i < this.nl; i++) for (let j = 0; j < this.nc; j++) {
+      const linha = this.aba.celulas[this.l - 1 + i];
+      if (linha && this.c - 1 + j < linha.length) linha[this.c - 1 + j] = "";
+    }
+    return this;
+  }
   setFontWeight(): this { return this; }
   setBackground(): this { return this; }
   setWrap(): this { return this; }
@@ -130,6 +137,7 @@ export class AbaFalsa {
   getDataRange(): FaixaFalsa { return this.getRange(1, 1, Math.max(1, this.getLastRow()), Math.max(1, this.getLastColumn())); }
   getMaxRows(): number { return Math.max(1000, this.celulas.length); }
   setFrozenRows(): this { return this; }
+  insertRowsAfter(): this { return this; }
   insertColumnsBefore(coluna: number, quantas: number): this {
     for (const l of this.celulas) if (l.length >= coluna) l.splice(coluna - 1, 0, ...new Array<Celula>(quantas).fill(""));
     const formatos = [...this.formatos];
@@ -186,7 +194,7 @@ export class MensagemFalsa {
   getSubject(): string { return this.d.assunto; }
   getDate(): Date { return new Date(this.d.data); }
   getPlainBody(): string { return this.d.corpo; }
-  getAttachments(): { getName: () => string }[] { return (this.d.anexos ?? []).map((n) => ({ getName: () => n })); }
+  getAttachments(): { getName: () => string; getSize: () => number }[] { return (this.d.anexos ?? []).map((n) => ({ getName: () => n, getSize: () => 1000 })); }
   getHeader(nome: string): string { return this.d.cabecalhos?.[nome] ?? ""; }
   getThread(): FioFalso { return this.fio; }
 }

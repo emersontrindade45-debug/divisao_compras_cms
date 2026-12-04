@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoriaDoProcesso, lerAbasDeRemessas, parados, resumirProcessos } from "../processos";
+import { categoriaDoProcesso, lerAbasDeRemessas, resumirProcessos } from "../processos";
 import { intervalo } from "../periodo";
 
 const CAB = ["ID Remessa", "Data", "Horário", "Mês", "Processo Encaminhado", "ID do E-mail"];
@@ -40,17 +40,5 @@ describe("processos", () => {
     expect(v.serie[0]).toMatchObject({ rotulo: "jan/26", normais: 3, voltas: 2 });
     expect(v.maisVoltaram).toEqual([{ rotulo: "Processo 5/2026", valor: 2 }]);
     expect(v.anterior).toBeNull();
-  });
-
-  it("parado: menos de 3 passagens, recente e há mais de 5 dias úteis", () => {
-    const r = ler([], [
-      linha("02/11/2026", "Geral Nº 1/2026", "a"),
-      linha("30/11/2026", "Geral Nº 2/2026", "b"),
-      linha("01/09/2026", "Geral Nº 3/2026", "c"),
-      ...["02", "03", "04"].map((d) => linha(`${d}/11/2026`, "Geral Nº 4/2026", `d${d}`)),
-    ]);
-    expect(parados(r, "2026-12-03")).toEqual([
-      { processo: "1/2026", categoria: "Geral", ultima: "2026-11-02", dias: 23 },
-    ]);
   });
 });

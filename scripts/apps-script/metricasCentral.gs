@@ -518,6 +518,7 @@ function mcRecebidos_(planilha, relato) {
   var flowLinhas = lvLer_(lvAba_(planilha, CA_ABA_FLOW, CA_COL_FLOW), CA_COL_FLOW.length);
   var flow = caLerFlow_(flowLinhas).porId;
   var motivos = typeof caLerMotivos_ === "function" ? caLerMotivos_(planilha) : {};
+  var porMensagem = caEtiquetasPorMensagem_(CA_CORTE_MS, planilha) || {};
   var vistos = {}, saida = [];
   lvLer_(lvAba_(planilha, CA_ABA_RESP, CA_COL_RESP), CA_COL_RESP.length).forEach(function (l) {
     var id = String(l[0]), tipo = String(l[4]);
@@ -527,7 +528,7 @@ function mcRecebidos_(planilha, relato) {
     var f = flow[id] || null, classe = "automatica", detalhe = "";
     if (tipo === "humana") {
       var m = motivos[id];
-      var c = caClasseFinal_({ classeRegra: m ? m.classeRegra : String(l[9]), codigo: String(l[10]), motivoTexto: m ? m.motivo : "" }, f);
+      var c = caClasseFinal_({ etiqueta: caVeredito_(porMensagem[id]), classeRegra: m ? m.classeRegra : String(l[9]), codigo: String(l[10]), motivoTexto: m ? m.motivo : "" }, f);
       classe = c.classe; detalhe = c.detalhe;
       if (classe === "outra") classe = f && (f.tipo === "confirmacao" || f.tipo === "propaganda" || f.tipo === "automatica") ? f.tipo : "outro";
     }

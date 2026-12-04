@@ -308,12 +308,43 @@ function caLerFlow_(linhas) {
   return { porId: porId, validas: validas };
 }
 
+var CA_ETIQUETAS_CLASSE = ["Orçamento", "Recusa", "Dúvida", "Confirmação", "Ruído - Marketing"];
+
 /**
- * Classe final de UMA resposta humana. Precedência: orçamento das regras (PDF ou "segue orçamento") >
+ * O que as etiquetas DA MENSAGEM decidem. Camada 1: "Orçamento". Camada 2: "Recusa", "Dúvida", "Confirmação",
+ * marketing. "" = sem veredito, seguem as regras: sem etiqueta, ou "Orçamento" junto com uma contrária (é o
+ * que sobra quando a etiqueta é posta na conversa inteira).
+ */
+function caVeredito_(etiquetas) {
+  var tem = function (nome) { return (etiquetas || []).indexOf(nome) !== -1; };
+  var contra = tem("Recusa") ? "recusa" : tem("Dúvida") ? "duvida" : tem("Confirmação") ? "confirmacao" : "";
+  if (tem("Orçamento")) return contra ? "" : "orcamento";
+  return contra || (tem("Ruído - Marketing") ? "marketing" : "");
+}
+
+/**
+ * Identidade de um anexo: nome sem acento e pontuação + tamanho. Quem encaminha o nosso pedido devolve o TR e o
+ * modelo (o nome muda na barra do número, o conteúdo não). Modelo PREENCHIDO tem outro tamanho e continua valendo.
+ */
+function caChaveAnexo_(nome, tamanho) {
+  return String(nome || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9]/g, "") + "|" + tamanho;
+}
+
+/**
+ * Classe final de UMA resposta humana. Primeiro a etiqueta da mensagem (`r.etiqueta`, de caVeredito_). Sem ela,
+ * a precedência: orçamento das regras (PDF ou "segue orçamento") >
  * código 1–6 > recusa das regras > dúvida das regras > o que o flow disse (só onde as regras não acharam
  * sinal). O flow também completa o motivo/tema quando concorda com a regra. `origem` registra quem decidiu.
  */
 function caClasseFinal_(r, f) {
+  var porEtiqueta = function (classe, detalhe) { return { classe: classe, detalhe: detalhe, origem: "etiqueta" }; };
+  if (r.etiqueta === "orcamento") return porEtiqueta("orcamento", "");
+  if (r.etiqueta === "recusa") {
+    var dito = f && f.tipo === "negativa" ? f.motivo : "";
+    return porEtiqueta("negativa", r.codigo || (dito !== "sem_motivo" && dito) || r.motivoTexto || dito);
+  }
+  if (r.etiqueta === "duvida") return porEtiqueta("duvida", (f && f.tipo === "duvida" && f.tema) || caSoTema_(r.motivoTexto));
+  if (r.etiqueta) return porEtiqueta("outra", "");
   if (r.classeRegra === "orcamento") return { classe: "orcamento", detalhe: "", origem: "regra" };
   if (r.codigo) return { classe: "negativa", detalhe: r.codigo, origem: "codigo" };
   if (r.classeRegra === "recusa") {
@@ -360,7 +391,7 @@ function caConsolidar_(envios, respostas, devolucoes, hoje, flowPorId) {
   var pares = {}, ordem = [], indiceEndereco = {};
   var geral = {
     emails: envios.length, emailsNoPadrao: 0, pares: 0, enderecos: 0, desfechos: caContagem_(),
-    motivos: {}, temas: {}, origens: { regra: 0, codigo: 0, flow: 0 },
+    motivos: {}, temas: {}, origens: { etiqueta: 0, regra: 0, codigo: 0, flow: 0 },
     respostasHumanas: 0, respostasAutomaticas: 0, respostasInternas: 0, respostasSemDestinatario: 0,
     flowLigadas: 0, devolucoesSemEnvio: 0, medianaDiasOrcamento: "",
   };
@@ -594,7 +625,7 @@ function caPorAno_(envios, pares, foraDoCadastro) {
   function ano(a) {
     return por[a] = por[a] || {
       emails: 0, emailsNoPadrao: 0, pares: 0, enderecos: 0, fora: 0, desfechos: caContagem_(), motivos: {}, temas: {},
-      origens: { regra: 0, codigo: 0, flow: 0 }, dias: [], vistos: {}, medianaDiasOrcamento: "",
+      origens: { etiqueta: 0, regra: 0, codigo: 0, flow: 0 }, dias: [], vistos: {}, medianaDiasOrcamento: "",
     };
   }
   envios.forEach(function (e) {
@@ -799,7 +830,16 @@ function caEtapaRespostas_(planilha, inicio, relato, dias, indices) {
     var envs = enviosPorFio[fioId].sort(function (a, b) { return a.data.getTime() - b.data.getTime(); });
     var mensagens = lvComTentativas_(relato, "resposta " + fioId, function () { return GmailApp.getThreadById(fioId).getMessages(); });
     if (!mensagens) continue;
-    var linhas = [], motivos = [];
+    var linhas = [], motivos = [], nossos = null;
+    var anexosNossos = function () {
+      if (nossos) return nossos;
+      nossos = {};
+      mensagens.forEach(function (m) {
+        if (enderecos_(m.getFrom())[0] !== CAIXA_ESPERADA) return;
+        m.getAttachments({ includeInlineImages: false }).forEach(function (a) { nossos[caChaveAnexo_(a.getName(), a.getSize())] = 1; });
+      });
+      return nossos;
+    };
     mensagens.forEach(function (m) {
       var data = m.getDate();
       var remetente = enderecos_(m.getFrom())[0] || "";
@@ -821,7 +861,7 @@ function caEtapaRespostas_(planilha, inicio, relato, dias, indices) {
           if (peloCnpj) ligacao = { tipo: "cnpj", destinatario: peloCnpj };
         }
         pdfs = m.getAttachments({ includeInlineImages: false })
-          .filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()); }).length;
+          .filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()) && !anexosNossos()[caChaveAnexo_(a.getName(), a.getSize())]; }).length;
         var recusa = provavelRecusa_(proprio);
         var sug = sugestoesDoTexto_(proprio, recusa);
         classe = lvClasse_(pdfs, recusa, sug.provavelOrcamento, sug.provavelDuvida);
@@ -880,7 +920,112 @@ function caEtapaDevolucoes_(planilha, inicio, relato, dias) {
 
 // ------------------------------------------------------------------ etapa 4: abas derivadas e espelho
 
-function caCarregarEConsolidar_(planilha, hoje) {
+var CA_ABA_ETIQUETAS = "Base_Etiquetas";
+var CA_COL_ETIQUETAS = ["mensagemId", "etiquetas"];
+var CA_PROP_HISTORICO = "ETIQUETAS_HISTORICO";
+var CA_DIAS_RELEITURA = 7; // de tempos em tempos relê tudo, para corrigir o que a lista de mudanças tiver perdido
+
+/**
+ * id da mensagem → etiquetas de classe DELA. O GmailApp só dá as etiquetas da conversa; por mensagem exige o
+ * serviço avançado "Gmail API" (editor do Apps Script → Serviços → +). Sem ele devolve null.
+ *
+ * A memória fica na aba "Base_Etiquetas" e cada rodada pede ao Gmail só o que MUDOU desde a anterior (inclui
+ * etiqueta posta hoje em e-mail antigo, que uma busca por data do e-mail perderia). Lê tudo desde `desdeMs` na
+ * primeira vez, a cada CA_DIAS_RELEITURA dias e quando o Gmail já não guarda o ponto anterior.
+ * Quem chama segura a trava do script. `semGravar`: simulação.
+ */
+function caEtiquetasPorMensagem_(desdeMs, planilha, semGravar) {
+  if (typeof Gmail === "undefined") {
+    Logger.log("ATENÇÃO: serviço \"Gmail API\" desligado. As etiquetas de cada e-mail NÃO estão sendo lidas (Serviços → + → Gmail API).");
+    return null;
+  }
+  var nomeDe = {};
+  (Gmail.Users.Labels.list("me").labels || []).forEach(function (e) {
+    if (CA_ETIQUETAS_CLASSE.indexOf(e.name) !== -1) nomeDe[e.id] = e.name;
+  });
+  var props = PropertiesService.getScriptProperties();
+  var ponto = JSON.parse(props.getProperty(CA_PROP_HISTORICO) || "null");
+  var aba = planilha.getSheetByName(CA_ABA_ETIQUETAS), lido = null;
+  if (aba && ponto && Date.now() - ponto.completaEm < CA_DIAS_RELEITURA * 86400000) {
+    try { lido = caMudancasDeEtiqueta_(caLerEtiquetas_(aba), ponto.id, nomeDe); }
+    catch (e) { Logger.log("Etiquetas: sem a lista de mudanças (" + String(e && e.message || e).slice(0, 120) + "); relendo tudo."); }
+  }
+  var completaEm = lido ? ponto.completaEm : Date.now();
+  if (!lido) lido = caTodasAsEtiquetas_(desdeMs, nomeDe);
+  if (!semGravar) {
+    if (lido.mudou) caGravarEtiquetas_(planilha, lido.porId);
+    // O ponto só avança DEPOIS da gravação: se ela falhar, as mesmas mudanças são pedidas de novo.
+    props.setProperty(CA_PROP_HISTORICO, JSON.stringify({ id: lido.ponto, completaEm: completaEm }));
+  }
+  return lido.porId;
+}
+
+function caTodasAsEtiquetas_(desdeMs, nomeDe) {
+  // O ponto é tomado ANTES da leitura: o que mudar durante ela volta na próxima lista de mudanças.
+  var ponto = String(Gmail.Users.getProfile("me").historyId), porId = {};
+  Object.keys(nomeDe).forEach(function (idEtiqueta) {
+    var pagina = null;
+    do {
+      var opcoes = { labelIds: [idEtiqueta], q: "after:" + Math.floor(desdeMs / 1000), maxResults: 500 };
+      if (pagina) opcoes.pageToken = pagina;
+      var r = Gmail.Users.Messages.list("me", opcoes);
+      (r.messages || []).forEach(function (m) { (porId[m.id] = porId[m.id] || []).push(nomeDe[idEtiqueta]); });
+      pagina = r.nextPageToken;
+    } while (pagina);
+  });
+  return { porId: porId, ponto: ponto, mudou: true };
+}
+
+/** Aplica sobre a memória, em ordem, as etiquetas postas e tiradas desde o ponto. */
+function caMudancasDeEtiqueta_(porId, desde, nomeDe) {
+  var pagina = null, ponto = desde, mudou = false;
+  var aplicar = function (mensagem, ids, por) {
+    (ids || []).forEach(function (idEtiqueta) {
+      var nome = nomeDe[idEtiqueta];
+      if (!nome) return;
+      var tem = porId[mensagem.id] || [], i = tem.indexOf(nome);
+      if (por === (i !== -1)) return;
+      if (por) tem.push(nome); else tem.splice(i, 1);
+      if (tem.length) porId[mensagem.id] = tem; else delete porId[mensagem.id];
+      mudou = true;
+    });
+  };
+  do {
+    var opcoes = { startHistoryId: desde, historyTypes: ["messageAdded", "labelAdded", "labelRemoved"], maxResults: 500 };
+    if (pagina) opcoes.pageToken = pagina;
+    var r = Gmail.Users.History.list("me", opcoes);
+    (r.history || []).forEach(function (h) {
+      (h.messagesAdded || []).forEach(function (x) { aplicar(x.message, x.message.labelIds, true); });
+      (h.labelsAdded || []).forEach(function (x) { aplicar(x.message, x.labelIds, true); });
+      (h.labelsRemoved || []).forEach(function (x) { aplicar(x.message, x.labelIds, false); });
+    });
+    if (r.historyId) ponto = String(r.historyId);
+    pagina = r.nextPageToken;
+  } while (pagina);
+  return { porId: porId, ponto: ponto, mudou: mudou };
+}
+
+function caLerEtiquetas_(aba) {
+  var porId = {};
+  lvLer_(aba, CA_COL_ETIQUETAS.length).forEach(function (l) { if (l[0] && l[1]) porId[String(l[0])] = String(l[1]).split("|"); });
+  return porId;
+}
+
+/** Grava por cima e só depois limpa a sobra. */
+function caGravarEtiquetas_(planilha, porId) {
+  var aba = lvAba_(planilha, CA_ABA_ETIQUETAS, CA_COL_ETIQUETAS);
+  var linhas = Object.keys(porId).map(function (id) { return [id, porId[id].join("|")]; });
+  var n = linhas.length, antes = Math.max(0, aba.getLastRow() - 1);
+  if (n) {
+    if (aba.getMaxRows() < n + 1) aba.insertRowsAfter(aba.getMaxRows(), n + 1 - aba.getMaxRows());
+    aba.getRange(2, 1, n, 2).setNumberFormat("@");
+    aba.getRange(2, 1, n, 2).setValues(linhas);
+  }
+  if (antes > n) aba.getRange(n + 2, 1, antes - n, 2).clearContent();
+}
+
+function caCarregarEConsolidar_(planilha, hoje, semGravar) {
+  var porMensagem = caEtiquetasPorMensagem_(CA_CORTE_MS, planilha, semGravar) || {};
   var dests = {};
   lvLer_(lvAba_(planilha, CA_ABA_DEST, CA_COL_DEST), 2).forEach(function (l) { (dests[l[0]] = dests[l[0]] || []).push(String(l[1])); });
   var envios = lvLer_(lvAba_(planilha, CA_ABA_ENVIOS, CA_COL_ENVIOS), CA_COL_ENVIOS.length).map(function (l) {
@@ -892,7 +1037,10 @@ function caCarregarEConsolidar_(planilha, hoje) {
   var motivos = typeof caLerMotivos_ === "function" ? caLerMotivos_(planilha) : {};
   var respostas = lvLer_(lvAba_(planilha, CA_ABA_RESP, CA_COL_RESP), CA_COL_RESP.length).map(function (l) {
     var m = motivos[String(l[0])];
-    return { id: String(l[0]), envioId: String(l[2]), data: new Date(l[3]), tipo: String(l[4]), destinatario: String(l[7]),
+    var data = new Date(l[3]);
+    // Antes do corte é histórico: etiqueta posta depois não reescreve o que já foi contado.
+    return { id: String(l[0]), envioId: String(l[2]), data: data, tipo: String(l[4]), destinatario: String(l[7]),
+      etiqueta: data.getTime() >= CA_CORTE_MS ? caVeredito_(porMensagem[String(l[0])]) : "",
       classeRegra: m ? m.classeRegra : String(l[9]), codigo: String(l[10]), motivoTexto: m ? m.motivo : "" };
   });
   var devolucoes = lvLer_(lvAba_(planilha, CA_ABA_DEV, CA_COL_DEV), 6).map(function (l) {
@@ -907,6 +1055,12 @@ function caCarregarEConsolidar_(planilha, hoje) {
   return r;
 }
 
+/** Data E HORA de quem decidiu o desfecho (a coluna mostra só o dia; a Ficha do Processo lê a hora). */
+function caQuandoDoDesfecho_(p) {
+  if (!p.dataDesfecho) return "";
+  return (p.rank > 0 ? p.dataResposta : p.dataDevolucao) || caDataDoDia_(p.dataDesfecho);
+}
+
 function caEscreverDerivadas_(planilha, r, indices) {
   var pct = function (parte, todo) { return todo > 0 ? parte / todo : 0; };
   var cadastro = function (email) { return indices.porEmail[email] || { id: "", nome: "" }; };
@@ -914,7 +1068,7 @@ function caEscreverDerivadas_(planilha, r, indices) {
   var consultas = r.pares.map(function (p) {
     var c = cadastro(p.email);
     return [p.processoEscrito, p.objeto, caIdNumerico_(c.id), c.nome, p.email, "E-mail", p.data, caDataDoDia_(p.prazo), caRespondeu_(p.desfecho),
-      CA_STATUS_RESPOSTA[p.desfecho], p.desfecho, p.detalhe, p.origem, caDataDoDia_(p.dataDesfecho), p.dias, caScore_(p.desfecho), p.mes,
+      CA_STATUS_RESPOSTA[p.desfecho], p.desfecho, p.detalhe, p.origem, caQuandoDoDesfecho_(p), p.dias, caScore_(p.desfecho), p.mes,
       r.linkDoEnvio[p.envioId] || ""];
   });
   caEscrever_(planilha, CA_ABA_CONSULTAS, CA_COL_CONSULTAS, consultas, { 1: "@", 2: "@", 7: CA_FMT_HORA, 8: CA_FMT_DIA, 14: CA_FMT_DIA, 17: "@" });
@@ -1015,6 +1169,7 @@ function caEscreverResumo_(planilha, r, nFora, anual) {
   Object.keys(g.temas).sort().forEach(function (n) { linha("    " + n, g.temas[n], function (x) { return x.temas[n] || 0; }); });
   texto("");
   titulo("BASTIDORES", false);
+  linha("Consultas respondidas, classificadas pela etiqueta do e-mail", g.origens.etiqueta, function (x) { return x.origens.etiqueta; });
   linha("Consultas respondidas, classificadas pela regra do script", g.origens.regra, function (x) { return x.origens.regra; });
   linha("Consultas respondidas, classificadas pelo número 1–6 digitado pelo fornecedor", g.origens.codigo, function (x) { return x.origens.codigo; });
   linha("Consultas respondidas, classificadas pelo flow (Gemini)", g.origens.flow, function (x) { return x.origens.flow; });
@@ -1095,7 +1250,7 @@ function caHoje_() { return caIsoDia_(new Date()); }
 
 function caDerivar_(planilha, relato, simular, forn) {
   var hoje = caHoje_();
-  var r = caCarregarEConsolidar_(planilha, hoje);
+  var r = caCarregarEConsolidar_(planilha, hoje, simular);
   if (!simular) caEscreverDerivadas_(planilha, r, caIndices_(forn));
   // O espelho é o único passo que escreve FORA da planilha de métricas. Se ele falhar (faixa protegida,
   // validação de dados que recusa o valor), o registro já está gravado e a base avança mesmo assim.

@@ -74,9 +74,10 @@ export function Indisponivel({ oque, fonte }: { oque: string; fonte: { estado: "
   );
 }
 
-export function Tabela({ colunas, linhas }: { colunas: string[]; linhas: React.ReactNode[][] }) {
+/** `inteira`: mostra todas as linhas, sem rolagem própria. */
+export function Tabela({ colunas, linhas, inteira }: { colunas: string[]; linhas: React.ReactNode[][]; inteira?: boolean }) {
   return (
-    <div className="max-h-80 overflow-auto">
+    <div className={cn("overflow-auto", !inteira && "max-h-80")}>
       <table className="w-full text-[13px] tabular-nums">
         <thead>
           <tr>{colunas.map((c) => <th key={c} className="sticky top-0 border-b bg-card px-2 py-1.5 text-left font-medium text-muted-foreground">{c}</th>)}</tr>

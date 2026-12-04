@@ -1,11 +1,11 @@
 import Link from "next/link";
-import { maisAntigo, type Atualizado as ComCarimbo } from "@/lib/domain/painel/atualizacao";
+import { type Atualizado as ComCarimbo } from "@/lib/domain/painel/atualizacao";
 import type { ResumoLicitacoes } from "@/lib/domain/painel/licitacoes";
 import type { ResumoPedidos } from "@/lib/domain/painel/pedidos";
-import type { ResumoProcessos } from "@/lib/domain/painel/processos";
+import { voltou, type ResumoProcessos } from "@/lib/domain/painel/processos";
+import type { ProcessoNaDivisao } from "@/lib/domain/painel/naDivisao";
 import type { EstadoPeriodo } from "@/lib/domain/painel/periodo";
 import type { Fonte } from "@/lib/indicadores/painelDivisao";
-import { cn } from "@/lib/utils";
 import { num, pct } from "../formato";
 import { Areas } from "../graficos";
 import { Atualizado, Delta, Grade, Indisponivel, Intro } from "../pecas";
@@ -13,12 +13,12 @@ import { Quadro } from "../Quadro";
 import { endereco, type Aba } from "../rotas";
 import { AVISO_METODO, QuadroDesfechos, QuadroFunil } from "./compartilhado";
 
-function Etapa({ href, passo, valor, oque, extras, ver, atualizado, alerta, children }: {
+function Etapa({ href, passo, valor, oque, extras, ver, atualizado, children }: {
   atualizado: string | null; href: string; passo: string; valor: string; oque: string; extras: [string, string][]; ver: string;
-  alerta?: boolean; children?: React.ReactNode;
+  children?: React.ReactNode;
 }) {
   return (
-    <Link href={href} className={cn("flex flex-col items-start gap-0.5 rounded-lg border border-t-4 bg-card px-4 py-3 hover:border-primary", alerta ? "border-t-warning" : "border-t-primary")}>
+    <Link href={href} className="flex flex-col items-start gap-0.5 rounded-lg border border-t-4 border-t-primary bg-card px-4 py-3 hover:border-primary">
       <span className="text-sm font-semibold">{passo}</span>
       <b className="text-6xl font-bold tabular-nums">{valor}</b>
       <span className="text-sm">{oque}</span>
@@ -34,12 +34,12 @@ function Etapa({ href, passo, valor, oque, extras, ver, atualizado, alerta, chil
   );
 }
 
-export function TelaResumo({ estado, processos, pedidos, licitacoes, cobrar }: {
+export function TelaResumo({ estado, processos, pedidos, licitacoes, divisao }: {
   estado: EstadoPeriodo;
   processos: Fonte<{ resumo: ResumoProcessos } & ComCarimbo>;
   pedidos: Fonte<{ resumo: ResumoPedidos } & ComCarimbo>;
   licitacoes: Fonte<{ resumo: ResumoLicitacoes } & ComCarimbo>;
-  cobrar: { parados: number | null; semResposta: number | null };
+  divisao: Fonte<{ lista: ProcessoNaDivisao[] } & ComCarimbo>;
 }) {
   const ir = (aba: Aba) => endereco(aba, estado);
   const indisponivel = (passo: string, aba: Aba) => (
@@ -49,6 +49,7 @@ export function TelaResumo({ estado, processos, pedidos, licitacoes, cobrar }: {
   const p = processos.estado === "ok" ? processos.resumo : null;
   const c = pedidos.estado === "ok" ? pedidos.resumo : null;
   const l = licitacoes.estado === "ok" ? licitacoes.resumo : null;
+  const na = divisao.estado === "ok" ? divisao.lista : null;
   return (
     <>
       <Intro titulo="Como está a Divisão de Compras">
@@ -71,12 +72,15 @@ export function TelaResumo({ estado, processos, pedidos, licitacoes, cobrar }: {
             <Delta atual={l.atual.novas} anterior={l.anterior?.novas} />
           </Etapa>
         ) : indisponivel("3 · Licitações", "licitacoes")}
-        <Etapa atualizado={maisAntigo(em(processos), em(pedidos))} href={ir("pendencias")} alerta passo="O que cobrar hoje" valor={cobrar.parados === null ? "–" : num(cobrar.parados)} oque="processos parados +5 dias úteis" extras={[[cobrar.semResposta === null ? "–" : num(cobrar.semResposta), "fornecedores sem resposta"]]} ver="Ver a lista">
-          <span className="text-xs text-muted-foreground">Situação de hoje</span>
-        </Etapa>
+        {na ? (
+          <Etapa atualizado={em(divisao)} href={ir("agora")} passo="4 · Na Divisão agora" valor={num(na.length)} oque="processos não finalizados" extras={[[num(na.filter(voltou).length), "voltaram além do normal"]]} ver="Ver quais são">
+            <span className="text-xs text-muted-foreground">Situação de hoje</span>
+          </Etapa>
+        ) : indisponivel("4 · Na Divisão agora", "agora")}
       </div>
       {processos.estado !== "ok" && <Indisponivel oque="Processos" fonte={processos} />}
       {pedidos.estado !== "ok" && <Indisponivel oque="Pedidos" fonte={pedidos} />}
+      {divisao.estado !== "ok" && <Indisponivel oque="Processos na Divisão" fonte={divisao} />}
       {licitacoes.estado !== "ok" && <Indisponivel oque="Licitações" fonte={licitacoes} />}
       <Grade>
         {p && (

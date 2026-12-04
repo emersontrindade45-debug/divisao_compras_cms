@@ -39,14 +39,14 @@ export interface ParametrosDaPlataforma {
 
 /**
  * O que depende dos processos cadastrados no sistema (camadas "Agora" e "Desempenho" do M30), recolhido na tela
- * "O que cobrar hoje". O banco só é consultado quando o quadro está aberto.
+ * "Processos na Divisão agora". O banco só é consultado quando o quadro está aberto.
  */
 export async function NaPlataforma({ user, params }: { user: AuthUser; params: ParametrosDaPlataforma }) {
   const aberta = Boolean(params.plataforma);
   const titulo = "Na plataforma: fila, responsáveis, prazos e tempos";
   if (!aberta) {
     return (
-      <Link href="/dashboard?aba=pendencias&plataforma=1" scroll={false} className="block rounded-lg border bg-card px-4 py-3 text-sm font-semibold hover:border-primary print:hidden">
+      <Link href="/dashboard?aba=agora&plataforma=1" scroll={false} className="block rounded-lg border bg-card px-4 py-3 text-sm font-semibold hover:border-primary print:hidden">
         {titulo} →
       </Link>
     );
@@ -68,7 +68,7 @@ export async function NaPlataforma({ user, params }: { user: AuthUser; params: P
   const { resumo } = acao;
 
   const href = (o: { escopo?: Escopo; periodo?: Periodo; fila?: boolean }) => {
-    const q = new URLSearchParams({ aba: "pendencias", plataforma: "1", escopo: o.escopo ?? escopo });
+    const q = new URLSearchParams({ aba: "agora", plataforma: "1", escopo: o.escopo ?? escopo });
     const p = o.periodo ?? (params.desempenho ? periodo : undefined);
     if (p) q.set("desempenho", p);
     if (o.fila ?? filaCompleta) q.set("fila", "todas");
@@ -79,7 +79,7 @@ export async function NaPlataforma({ user, params }: { user: AuthUser; params: P
     <div className="space-y-6 border-t pt-4">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-base font-bold">{titulo}</h2>
-        <Link href="/dashboard?aba=pendencias" scroll={false} className="text-xs font-medium text-primary hover:underline">Recolher</Link>
+        <Link href="/dashboard?aba=agora" scroll={false} className="text-xs font-medium text-primary hover:underline">Recolher</Link>
       </div>
 
       <p className="text-xs text-muted-foreground">

@@ -2,6 +2,7 @@ import {
   BarChart3,
   BookOpen,
   Building2,
+  ClipboardList,
   Database,
   FileText,
   FolderSearch,
@@ -39,6 +40,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/processos", label: "Processos", icon: FolderSearch },
+      { href: "/fichas", label: "Ficha de Processos", icon: ClipboardList },
       { href: "/cotacoes", label: "Cotações", icon: Mail },
     ],
   },

@@ -3,7 +3,7 @@
  * diante, da aba "Consultas" (uma linha por destinatário), agrupada aqui.
  */
 import {
-  baldes, dentro, isoDeDataBr, isoDoDia, numeroDoDia, percentual, temAnterior,
+  baldes, dentro, isoDeDataBr, percentual, temAnterior,
   type Faixa, type Periodo,
 } from "./periodo";
 
@@ -39,8 +39,6 @@ const PROVEDORES_GRATUITOS = new Set([
 ]);
 
 export const ANO_DA_CONSULTA = "2026";
-export const PEDIDOS_SEM_RESPOSTA = 5;
-export const JANELA_SEM_RESPOSTA_DIAS = 180;
 
 export function chaveDoFornecedor(email: string): string {
   const e = email.trim().toLowerCase();
@@ -158,30 +156,3 @@ export function resumirPedidos(dados: DadosPedidos, periodo: Periodo) {
 }
 
 export type ResumoPedidos = ReturnType<typeof resumirPedidos>;
-
-export interface FornecedorSemResposta {
-  nome: string;
-  pedidos: number;
-  ultimo: string;
-}
-
-/** Fornecedores com pedidos que chegaram, o prazo passou e nenhum voltou com resposta. */
-export function semResposta(dados: DadosPedidos, hoje: string): FornecedorSemResposta[] {
-  const limite = isoDoDia(numeroDoDia(hoje) - JANELA_SEM_RESPOSTA_DIAS);
-  const mapa = new Map<string, { nome: string | null; pedidos: number; ultimo: string; respondeu: boolean }>();
-  for (const p of dados.pedidos) {
-    if (p.data <= limite) continue;
-    const f = mapa.get(p.fornecedor) ?? { nome: null, pedidos: 0, ultimo: p.data, respondeu: false };
-    mapa.set(p.fornecedor, f);
-    f.nome = p.nome ?? f.nome;
-    if (respondeu(p) || p.desfecho === "incerta") f.respondeu = true;
-    if (p.desfecho === "sem_resposta" || p.desfecho === "outra") {
-      f.pedidos++;
-      if (p.data > f.ultimo) f.ultimo = p.data;
-    }
-  }
-  return [...mapa]
-    .filter(([, f]) => !f.respondeu && f.pedidos >= PEDIDOS_SEM_RESPOSTA)
-    .map(([chave, f]) => ({ nome: f.nome ?? chave, pedidos: f.pedidos, ultimo: f.ultimo }))
-    .sort((a, b) => b.pedidos - a.pedidos || a.nome.localeCompare(b.nome, "pt-BR"));
-}

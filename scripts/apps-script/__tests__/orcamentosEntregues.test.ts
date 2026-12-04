@@ -6,11 +6,11 @@ import { describe, expect, it } from "vitest";
 type Linha = { data: Date; fornecedor: string; processo: string; fio: string };
 type Contagem = { anos: Record<string, number[]>; meses: Record<string, number[]> };
 
-type Msg = { id?: string; data?: Date; de?: string; assunto?: string; anexos?: string[]; corpo?: string; nosso?: boolean; automatica?: boolean };
-type Fio = { id: string; etiquetas: string[]; mensagens: Msg[] };
+type Msg = { id?: string; data?: Date; de?: string; assunto?: string; anexos?: string[]; chaves?: string[]; corpo?: string; nosso?: boolean; automatica?: boolean };
+type Fio = { id: string; etiquetas: string[]; porMensagem?: Record<string, string[]> | null; mensagens: Msg[] };
 
 const contexto = vm.createContext({});
-vm.runInContext(readFileSync(join(__dirname, "..", "orcamentosEntregues.gs"), "utf8"), contexto);
+for (const arquivo of ["cotacoesAuto.gs", "orcamentosEntregues.gs"]) vm.runInContext(readFileSync(join(__dirname, "..", arquivo), "utf8"), contexto);
 const c = contexto as unknown as {
   oeEhOrcamento_: (m: { anexos: string[]; corpo: string; respondeEnvio: boolean }) => boolean;
   oeFornecedor_: (de: string) => string;
@@ -20,6 +20,9 @@ const c = contexto as unknown as {
   oeAvaliarFio_: (f: Fio) => unknown[][];
   oeSubstituir_: (l: unknown[][], lidos: Record<string, number>, novas: unknown[][]) => unknown[][];
   OE_CORTE_MS: number;
+  caVeredito_: (etiquetas?: string[]) => string;
+  caChaveAnexo_: (nome: string, tamanho: number) => string;
+  caClasseFinal_: (r: Record<string, string>, f: Record<string, string> | null) => { classe: string; detalhe: string; origem: string };
 };
 
 const eh = (anexos: string[], respondeEnvio = false, corpo = "segue anexo") =>
@@ -147,5 +150,48 @@ describe("orçamentos entregues — etiquetas e corte", () => {
     const outra = ["o", new Date("2026-12-01"), "x", "1/2026", "g"];
     const nova = ["n", new Date("2026-12-02"), "x", "1/2026", "f"];
     expect(c.oeSubstituir_([velha, sai, outra], { f: 1 }, [nova, nova]).map((l) => l[0])).toEqual(["v", "o", "n"]);
+  });
+});
+
+describe("camadas: etiqueta de cada mensagem, depois a regra", () => {
+  const nossos = ["TR 26-11-26.pdf", "Modelo_Orçamento_210/2025.docx"];
+  const chaves = (nomes: string[], tamanho = 100) => nomes.map((n) => c.caChaveAnexo_(n, tamanho));
+  const pedido: Msg = { nosso: true, chaves: chaves(nossos) };
+  const resposta = (id: string, anexos: string[], tamanho = 100, corpo = "segue"): Msg => ({
+    id, data: new Date("2026-12-03"), de: `a@${id}.test`, assunto: "Proc. 210/2025", anexos, chaves: chaves(anexos, tamanho), corpo,
+  });
+  const ids = (porMensagem: Record<string, string[]>, ...mensagens: Msg[]) =>
+    c.oeAvaliarFio_({ id: "f", etiquetas: ["Orçamento", "Recusa", "Dúvida"], porMensagem, mensagens: [pedido, ...mensagens] }).map((l) => l[0]);
+
+  it("camada 1: Orçamento conta, com ou sem anexo, mesmo com Recusa em outra mensagem da conversa", () => {
+    expect(ids({ a: ["Orçamento"], b: ["Recusa"] }, resposta("a", []), resposta("b", ["proposta.pdf"], 7))).toEqual(["a"]);
+  });
+
+  it("camada 2: Recusa, Dúvida, Confirmação e marketing não contam, nem com anexo chamado orçamento", () => {
+    for (const e of ["Recusa", "Dúvida", "Confirmação", "Ruído - Marketing"]) {
+      expect(ids({ a: [e] }, resposta("a", ["Orçamento.pdf"], 7))).toEqual([]);
+    }
+  });
+
+  it("camada 3: o nosso TR e modelo devolvidos não são orçamento, mesmo com o número escrito de outro jeito", () => {
+    expect(ids({}, resposta("a", ["TR 26-11-26.pdf", "Modelo_Orçamento_2102025.docx"]))).toEqual([]);
+    expect(ids({}, resposta("a", ["Modelo_Orçamento_210_2025.docx"]))).toEqual([]);
+  });
+
+  it("camada 3: modelo preenchido (outro tamanho) ou documento próprio continua valendo", () => {
+    expect(ids({}, resposta("a", ["Modelo_Orçamento_210_2025.docx"], 555))).toEqual(["a"]);
+    expect(ids({}, resposta("a", ["TR 26-11-26.pdf", "scan.pdf"]))).toEqual(["a"]);
+  });
+
+  it("Orçamento junto com contrária na MESMA mensagem não decide: segue a regra", () => {
+    expect(c.caVeredito_(["Orçamento", "Recusa"])).toBe("");
+    expect(ids({ a: ["Orçamento", "Recusa"] }, resposta("a", ["TR 26-11-26.pdf"]))).toEqual([]);
+  });
+
+  it("a etiqueta vence o anexo também no desfecho das consultas, e aproveita o motivo", () => {
+    const r = { etiqueta: "recusa", classeRegra: "orcamento", codigo: "", motivoTexto: "" };
+    expect(c.caClasseFinal_(r, { tipo: "negativa", motivo: "objeto" })).toEqual({ classe: "negativa", detalhe: "objeto", origem: "etiqueta" });
+    expect(c.caClasseFinal_({ ...r, etiqueta: "duvida" }, null).classe).toBe("duvida");
+    expect(c.caClasseFinal_({ ...r, etiqueta: "" }, null).classe).toBe("orcamento");
   });
 });
