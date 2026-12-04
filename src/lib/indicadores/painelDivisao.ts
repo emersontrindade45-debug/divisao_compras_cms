@@ -1,6 +1,7 @@
 import "server-only";
 import { getSheetsClient, lerAbaAutenticado } from "@/lib/sheets/googleAuth";
 import { lerCarimbo, type Atualizado } from "@/lib/domain/painel/atualizacao";
+import { lerFichas, lerFornecedoresDasFichas, type Ficha, type FornecedorDaFicha } from "@/lib/domain/painel/fichas";
 import { juntarLicitacoes, type DadosLicitacoes } from "@/lib/domain/painel/licitacoes";
 import { juntarMotivos, type DadosMotivos } from "@/lib/domain/painel/motivos";
 import { juntarPedidos, type DadosPedidos } from "@/lib/domain/painel/pedidos";
@@ -103,3 +104,19 @@ export const carregarMotivos = fonte<DadosMotivos & Atualizado>("às abas “His
   const r = juntarMotivos(historico, diaria);
   return r.ok ? { ...r, atualizadoEm } : r;
 });
+
+/** Fichas por processo: a planilha já entrega as contagens prontas (fichaProcesso.gs). */
+export const carregarFichas = fonte<{ fichas: Ficha[] } & Atualizado>("à aba “Fichas_Base”", async (id) => {
+  const linhas = await lerAbaAutenticado(id, "Fichas_Base");
+  const r = lerFichas(linhas);
+  return r.ok ? { ...r, atualizadoEm: lerCarimbo(linhas.slice(0, 1)) } : r;
+});
+
+export const carregarFornecedoresDasFichas = fonte<{ fornecedores: FornecedorDaFicha[] } & Atualizado>(
+  "à aba “Fichas_Fornecedores”",
+  async (id) => {
+    const linhas = await lerAbaAutenticado(id, "Fichas_Fornecedores");
+    const r = lerFornecedoresDasFichas(linhas);
+    return r.ok ? { ...r, atualizadoEm: lerCarimbo(linhas.slice(0, 1)) } : r;
+  },
+);

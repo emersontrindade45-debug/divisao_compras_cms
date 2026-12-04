@@ -10,11 +10,12 @@ describe("NAV_GROUPS", () => {
     ]);
   });
 
-  it("Operação contém o trabalho diário (dashboard, processos, cotações)", () => {
+  it("Operação contém o trabalho diário (dashboard, processos, fichas, cotações)", () => {
     const operacao = NAV_GROUPS.find((g) => g.label === "Operação");
     expect(operacao?.items.map((i) => i.href)).toEqual([
       "/dashboard",
       "/processos",
+      "/fichas",
       "/cotacoes",
     ]);
   });
