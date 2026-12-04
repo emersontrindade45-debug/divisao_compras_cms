@@ -4,26 +4,42 @@ import { Barra } from "@/components/painel/Barra";
 import { NaPlataforma, type ParametrosDaPlataforma } from "@/components/painel/NaPlataforma";
 import { Indisponivel } from "@/components/painel/pecas";
 import { lerAba, type Aba } from "@/components/painel/rotas";
-import { TelaCobrar } from "@/components/painel/telas/Cobrar";
+import { TelaAgora } from "@/components/painel/telas/Agora";
 import { TelaLicitacoes } from "@/components/painel/telas/Licitacoes";
 import { TelaPedidos } from "@/components/painel/telas/Pedidos";
 import { TelaProcessos } from "@/components/painel/telas/Processos";
 import { TelaResumo } from "@/components/painel/telas/Resumo";
 import { requireAuth } from "@/lib/auth/rbac";
-import type { Atualizado } from "@/lib/domain/painel/atualizacao";
+import { maisAntigo, type Atualizado } from "@/lib/domain/painel/atualizacao";
+import { finalizadasRecentes, naDivisao, type PassagemFinalizada, type ProcessoNaDivisao } from "@/lib/domain/painel/naDivisao";
 import { resumirLicitacoes } from "@/lib/domain/painel/licitacoes";
 import { resumirMotivos } from "@/lib/domain/painel/motivos";
-import { resumirPedidos, semResposta } from "@/lib/domain/painel/pedidos";
+import { resumirPedidos } from "@/lib/domain/painel/pedidos";
 import { hojeEmSp, intervalo, lerEstado, type EstadoPeriodo, type Periodo } from "@/lib/domain/painel/periodo";
-import { parados, resumirProcessos } from "@/lib/domain/painel/processos";
+import { resumirProcessos } from "@/lib/domain/painel/processos";
 import { carregarOrcamentos } from "@/lib/indicadores/fornecedores";
-import { carregarLicitacoes, carregarMotivos, carregarPedidos, carregarProcessos, type Fonte } from "@/lib/indicadores/painelDivisao";
+import {
+  carregarFichas, carregarFinalizadas, carregarLicitacoes, carregarMotivos, carregarPedidos, carregarProcessos, type Fonte,
+} from "@/lib/indicadores/painelDivisao";
 
 type Parametros = ParametrosDaPlataforma & { aba?: string; periodo?: string; passo?: string; de?: string; ate?: string };
 
 /** Calcula sobre a fonte lida; a falha de leitura passa adiante como está. */
 function sobre<T extends Atualizado, R extends object>(fonte: Fonte<T>, calcular: (dados: T) => R): Fonte<R & Atualizado> {
   return fonte.estado === "ok" ? { ...calcular(fonte), atualizadoEm: fonte.atualizadoEm, estado: "ok" } : fonte;
+}
+
+/** Quem está na Divisão depende das remessas E da etiqueta: sem uma das duas não há o que afirmar. */
+async function carregarDivisao(hoje: string): Promise<Fonte<{ lista: ProcessoNaDivisao[]; finalizadas: PassagemFinalizada[] } & Atualizado>> {
+  const [processos, etiquetas] = await Promise.all([carregarProcessos(), carregarFinalizadas()]);
+  if (processos.estado !== "ok") return processos;
+  if (etiquetas.estado !== "ok") return etiquetas;
+  return {
+    estado: "ok",
+    lista: naDivisao(processos.passagens, etiquetas.finalizadas, hoje),
+    finalizadas: finalizadasRecentes(processos.passagens, etiquetas.finalizadas),
+    atualizadoEm: maisAntigo(processos.atualizadoEm, etiquetas.atualizadoEm),
+  };
 }
 
 async function Tela({ aba, estado, periodo, hoje }: { aba: Aba; estado: EstadoPeriodo; periodo: Periodo; hoje: string }) {
@@ -49,32 +65,25 @@ async function Tela({ aba, estado, periodo, hoje }: { aba: Aba; estado: EstadoPe
     if (f.estado !== "ok") return <Indisponivel oque="Licitações" fonte={f} />;
     return <TelaLicitacoes resumo={resumirLicitacoes(f, periodo)} inicio={f.inicio} de={periodo.de} atualizado={f.atualizadoEm} />;
   }
-  if (aba === "pendencias") {
-    const [processos, pedidos] = await Promise.all([carregarProcessos(), carregarPedidos()]);
-    return (
-      <TelaCobrar
-        hoje={hoje}
-        processos={sobre(processos, (d) => ({ lista: parados(d, hoje) }))}
-        pedidos={sobre(pedidos, (d) => ({ lista: semResposta(d, hoje) }))}
-      />
-    );
+  if (aba === "agora") {
+    const [divisao, fichas] = await Promise.all([carregarDivisao(hoje), carregarFichas()]);
+    return <TelaAgora hoje={hoje} divisao={divisao} fichas={fichas} />;
   }
-  const [processos, pedidos, licitacoes] = await Promise.all([carregarProcessos(), carregarPedidos(), carregarLicitacoes()]);
+  const [processos, pedidos, licitacoes, divisao] = await Promise.all([
+    carregarProcessos(), carregarPedidos(), carregarLicitacoes(), carregarDivisao(hoje),
+  ]);
   return (
     <TelaResumo
       estado={estado}
       processos={sobre(processos, (d) => ({ resumo: resumirProcessos(d, periodo) }))}
       pedidos={sobre(pedidos, (d) => ({ resumo: resumirPedidos(d, periodo) }))}
       licitacoes={sobre(licitacoes, (d) => ({ resumo: resumirLicitacoes(d, periodo) }))}
-      cobrar={{
-        parados: processos.estado === "ok" ? parados(processos, hoje).length : null,
-        semResposta: pedidos.estado === "ok" ? semResposta(pedidos, hoje).length : null,
-      }}
+      divisao={divisao}
     />
   );
 }
 
-/** Painel da Divisão: as três etapas do fluxo e o que cobrar hoje. Filtro de período e tela ficam na URL. */
+/** Painel da Divisão: as três etapas do fluxo e os processos que estão na Divisão. Filtro de período e tela ficam na URL. */
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<Parametros> }) {
   const user = await requireAuth();
   const params = await searchParams;
@@ -97,7 +106,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       </div>
       <Barra aba={aba} estado={estado} periodo={periodo} hoje={hoje} />
       <Tela aba={aba} estado={estado} periodo={periodo} hoje={hoje} />
-      {aba === "pendencias" && <NaPlataforma user={user} params={params} />}
+      {aba === "agora" && <NaPlataforma user={user} params={params} />}
     </div>
   );
 }

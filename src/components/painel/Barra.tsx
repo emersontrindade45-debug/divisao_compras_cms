@@ -31,8 +31,8 @@ export function Barra({ aba, estado, periodo, hoje }: { aba: Aba; estado: Estado
           </Link>
         ))}
       </nav>
-      {aba !== "pendencias" && <p className="hidden text-sm print:block">Período: {periodo.rotulo}</p>}
-      {aba !== "pendencias" && (
+      {aba !== "agora" && <p className="hidden text-sm print:block">Período: {periodo.rotulo}</p>}
+      {aba !== "agora" && (
         <div role="group" aria-label="Período" className="flex flex-wrap items-center justify-between gap-3 print:hidden">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm text-muted-foreground">Ver os números de:</span>

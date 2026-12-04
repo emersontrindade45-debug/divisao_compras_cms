@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chaveDoFornecedor, juntarPedidos, resumirPedidos, semResposta } from "../pedidos";
+import { chaveDoFornecedor, juntarPedidos, resumirPedidos } from "../pedidos";
 import { intervalo } from "../periodo";
 
 const HIST = ["processo", "fornecedor", "data do 1º pedido", "ano", "mês", "pedidos enviados", "desfecho", "situação na análise", "data da 1ª resposta"];
@@ -72,12 +72,5 @@ describe("pedidos", () => {
   it("período que cruza 2025 e 2026 avisa que a forma de contar mudou", () => {
     const r = ler([h("10/12/2025 09:00", "recusa")], [c("2/2026", "a@x.test", "10/01/2026 09:00", "negativa")]);
     expect(resumirPedidos(r, intervalo({ tipo: "livre", passo: 0, de: "2025-12-01", ate: "2026-01-31" }, "2026-12-03")).mudouMetodo).toBe(true);
-  });
-
-  it("fornecedor sem resposta: 5 pedidos que chegaram em 180 dias e nenhum retorno", () => {
-    const cinco = (email: string, ultimo = "sem_resposta") =>
-      [1, 2, 3, 4, 5].map((i) => c(`${i}/2026`, email, `0${i}/11/2026 10:00`, i === 5 ? ultimo : "sem_resposta"));
-    const r = ler([], [...cinco("a@mudo.test"), ...cinco("a@fala.test", "duvida"), ...cinco("a@volta.test", "endereco_errado")]);
-    expect(semResposta(r, "2026-12-03")).toEqual([{ nome: "a@mudo.test", pedidos: 5, ultimo: "2026-11-05" }]);
   });
 });

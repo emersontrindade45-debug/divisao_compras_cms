@@ -5,7 +5,7 @@ export const ABAS = [
   { id: "processos", rotulo: "1 · Processos que chegam" },
   { id: "pedidos", rotulo: "2 · Pedidos a fornecedores" },
   { id: "licitacoes", rotulo: "3 · Mensagens de licitações" },
-  { id: "pendencias", rotulo: "O que cobrar hoje" },
+  { id: "agora", rotulo: "Processos na Divisão agora" },
 ] as const;
 
 export type Aba = (typeof ABAS)[number]["id"];

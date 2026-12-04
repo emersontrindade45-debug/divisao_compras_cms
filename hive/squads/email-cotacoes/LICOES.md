@@ -32,3 +32,9 @@ Transversal no CLAUDE.md da raiz: §9.3 (o sistema não envia e-mail de cotaçã
 155. Regra de texto em português: termo curto (só, tr, sem) leva fronteira própria, porque `\b` falha com acento e "solicitação" contém "so"+"licita". Antes de aceitar a contagem, ler exemplos reais por classe e comparar a proporção com o histórico.
 156. Código numérico lido do texto livre confunde-se com marcador de lista: o texto simples do Gmail põe "1." sozinho numa linha. Número só vale se não houver o item seguinte depois; conferir contra e-mails reais quantas vezes o código disparou.
 157. Aba derivada da planilha é apagada antes de regravada (`caEscrever_`: limpa, grava o cabeçalho, depois as linhas). Quem lê trata "só cabeçalho" como indisponível (nunca zero) e não põe no cache.
+158. Cota do Apps Script vale também para rascunho: mensagem com mais de 50 destinatários (Para+CC+CCO) é recusada por `GmailApp.createDraft`. Antes de montar destinatários ou lotes por script, conferir a página de cotas.
+
+## Orçamentos e rodadas
+160. Resposta encaminhada devolve os NOSSOS anexos (TR, "Modelo_Orçamento"): não são orçamento. Ao contar orçamento, excluir anexo com o nome dos que enviamos e respeitar a etiqueta Recusa/Dúvida; processo que volta à Divisão se conta por rodada (remessa → pedido → respostas), nunca somado.
+
+161. (2026-12-04) Processo sem remessa nova NÃO está parado: está tramitando em outro setor. "Na Divisão" = a remessa mais recente sem a etiqueta "5. Finalizados"; antes de inferir estado a partir de ausência de registro, confirmar com o usuário o que a ausência significa.

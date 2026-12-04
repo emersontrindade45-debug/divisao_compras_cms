@@ -2,10 +2,13 @@
  * Orçamentos ENTREGUES: uma entrega por fornecedor × processo; os e-mails seguintes são correção ou reenvio.
  * Padrão de contagem: docs/padrao-contagem-orcamentos.md (os nomes das etiquetas são contrato).
  * Até OE_CORTE_MS a contagem está FECHADA: as linhas antigas da base nunca são reavaliadas nem apagadas.
- * Depois do corte vale a etiqueta da conversa; sem etiqueta de classe, a regra conferida pela Divisão:
+ * Depois do corte, por MENSAGEM: (1) etiqueta "Orçamento" conta; (2) "Recusa", "Dúvida", "Confirmação" ou
+ * marketing não conta; (3) sem etiqueta, a regra conferida pela Divisão:
  *   documento anexo + corpo sem recusa + (palavra de orçamento no nome do anexo OU resposta a e-mail nosso).
+ * Anexo que nós mesmos enviamos e voltou igual não é documento do fornecedor.
+ * Precisa do serviço avançado "Gmail API"; sem ele sobra a etiqueta da conversa (`oeDecidir_`).
  *
- * Mesmo projeto do cotacoesAuto.gs (usa `caPlanilha_` e `contaCerta_`). Só LÊ e-mails: não envia, não etiqueta.
+ * Mesmo projeto do cotacoesAuto.gs (usa `caPlanilha_`, `contaCerta_`, `caVeredito_` e `caChaveAnexo_`). Só LÊ e-mails: não envia, não etiqueta.
  * Grava em "Base_Orcamentos" só id, data, fornecedor (domínio), processo e conversa — sem assunto, texto ou anexo.
  *
  * Uso: 1) rodar `orcamentosDesdeOCorte` até aparecer TERMINOU; 2) `instalarAcionadorOrcamentos` uma vez.
@@ -79,20 +82,30 @@ function oeProcessoDe_(etiquetas, assunto) {
   return achados.length === 1 ? achados[0] : oeProcesso_(assunto);
 }
 
+/** Camadas por mensagem: o veredito das etiquetas dela; sem veredito, a regra. */
+function oeDecidirPorMensagem_(m, etiquetas) {
+  var veredito = caVeredito_(etiquetas);
+  return veredito ? veredito === "orcamento" : oeEhOrcamento_(m);
+}
+
 /**
- * fio: { id, etiquetas: [nomes], mensagens: [{ id, data, de, assunto, anexos, corpo, nosso, automatica }] } em ordem.
+ * fio: { id, etiquetas: [nomes], porMensagem: { id: [nomes] } | null,
+ *        mensagens: [{ id, data, de, assunto, anexos, chaves, corpo, nosso, automatica }] } em ordem.
  * Devolve as linhas da base só das mensagens DEPOIS do corte.
  */
 function oeAvaliarFio_(fio) {
-  var nosso = false, doFornecedor = [], contam = [];
+  var nosso = false, doFornecedor = [], contam = [], nossos = {};
   fio.mensagens.forEach(function (m) {
-    if (m.nosso) { nosso = true; return; }
+    if (m.nosso) { nosso = true; (m.chaves || []).forEach(function (k) { nossos[k] = 1; }); return; }
     if (m.automatica) return;
-    doFornecedor.push(m);
-    if (oeDecidir_({ anexos: m.anexos, corpo: m.corpo, respondeEnvio: nosso }, fio.etiquetas)) contam.push(m);
+    var proprios = (m.anexos || []).filter(function (_, i) { return !(m.chaves && nossos[m.chaves[i]]); });
+    var lida = { anexos: proprios, corpo: m.corpo, respondeEnvio: nosso };
+    doFornecedor.push({ id: m.id, data: m.data, de: m.de, assunto: m.assunto, anexos: proprios });
+    var conta = fio.porMensagem ? oeDecidirPorMensagem_(lida, fio.porMensagem[m.id]) : oeDecidir_(lida, fio.etiquetas);
+    if (conta) contam.push(doFornecedor[doFornecedor.length - 1]);
   });
-  // "Orçamento" aplicada a uma conversa sem documento (orçamento no corpo): vale a primeira mensagem do fornecedor.
-  var soCorpo = fio.etiquetas.indexOf(OE_ETIQUETA) !== -1 &&
+  // Sem etiqueta por mensagem: "Orçamento" numa conversa sem documento (orçamento no corpo) vale a primeira do fornecedor.
+  var soCorpo = !fio.porMensagem && fio.etiquetas.indexOf(OE_ETIQUETA) !== -1 &&
     !doFornecedor.some(function (m) { return oeDocumentos_(m.anexos).length; }) &&
     !OE_ETIQUETAS_CONTRA.some(function (e) { return fio.etiquetas.indexOf(e) !== -1; });
   if (soCorpo && doFornecedor.length) contam = [doFornecedor[0]];
@@ -156,7 +169,7 @@ function oeContar_(linhas, mesDe) {
 function oeTabela_(contagem, atualizadoEm) {
   var linhas = [["ORÇAMENTOS ENTREGUES — atualizado em " + atualizadoEm],
     ["Uma entrega por fornecedor × processo. E-mails seguintes do mesmo par são correção ou reenvio."],
-    ["Até 26/11/2026 a contagem está fechada; depois segue as etiquetas. Difere de Resumo e Por mês, que contam as consultas respondidas."],
+    ["Até 26/11/2026 a contagem está fechada; depois segue a etiqueta de cada e-mail. Difere de Resumo e Por mês, que contam as consultas respondidas."],
     [], OE_CABECALHO];
   OE_HISTORICO.forEach(function (h) { linhas.push(h.concat("histórico (cópia da caixa)")); });
   Object.keys(contagem.anos).sort().forEach(function (a) {
@@ -174,13 +187,15 @@ function oeMes_(data) {
 
 /** Conversa do Gmail → o formato de `oeAvaliarFio_`. Anexo e corpo só são lidos de mensagem de fora. */
 function oeLerFio_(conversa) {
+  var chaves = function (anexos) { return anexos.map(function (a) { return caChaveAnexo_(a.getName(), a.getSize()); }); };
   var mensagens = conversa.getMessages().filter(function (m) { return !m.isDraft(); }).map(function (m) {
     var de = m.getFrom().toLowerCase();
-    if (de.indexOf("camarasantos.sp.gov.br") !== -1) return { nosso: true };
+    if (de.indexOf("camarasantos.sp.gov.br") !== -1) return { nosso: true, chaves: chaves(m.getAttachments({ includeInlineImages: false })) };
     var cabecalho = m.getHeader("Auto-Submitted");
     if (/mailer-daemon|postmaster/.test(de) || (cabecalho && cabecalho.toLowerCase() !== "no")) return { automatica: true };
-    var anexos = m.getAttachments({ includeInlineImages: false }).map(function (a) { return a.getName(); });
-    return { id: m.getId(), data: m.getDate(), de: de, assunto: m.getSubject(), anexos: anexos, corpo: anexos.length ? m.getPlainBody() : "" };
+    var arquivos = m.getAttachments({ includeInlineImages: false });
+    return { id: m.getId(), data: m.getDate(), de: de, assunto: m.getSubject(), chaves: chaves(arquivos),
+      anexos: arquivos.map(function (a) { return a.getName(); }), corpo: arquivos.length ? m.getPlainBody() : "" };
   });
   return { id: conversa.getId(), etiquetas: conversa.getLabels().map(function (l) { return l.getName(); }), mensagens: mensagens };
 }
@@ -188,7 +203,9 @@ function oeLerFio_(conversa) {
 function oeColetar_(conversa, estado) {
   var id = conversa.getId();
   if (estado.lidos[id]) return;
-  var novas = oeAvaliarFio_(oeLerFio_(conversa));
+  var fio = oeLerFio_(conversa);
+  fio.porMensagem = estado.porMensagem;
+  var novas = oeAvaliarFio_(fio);
   // Só marca como lida depois de avaliar: falha no meio mantém o que a base já tinha.
   estado.lidos[id] = 1;
   estado.novas = estado.novas.concat(novas);
@@ -263,7 +280,7 @@ function oeEtiquetadas_() {
 function orcamentosDesdeOCorte() {
   oeComTrava_(function (planilha, props) {
     var comeco = Date.now(), posicao = Number(props.getProperty(OE_PROP_POSICAO)) || 0;
-    var estado = { lidos: {}, novas: [], falhas: 0 }, fim = false;
+    var estado = { lidos: {}, novas: [], falhas: 0, porMensagem: caEtiquetasPorMensagem_(OE_CORTE_MS, planilha) }, fim = false;
     oeLer_(oeEtiquetadas_(), estado, comeco);
     while (!fim && Date.now() - comeco < OE_TEMPO_MS) {
       var conversas = GmailApp.search("has:attachment after:" + Math.floor(OE_CORTE_MS / 1000), posicao, 50);
@@ -282,7 +299,8 @@ function orcamentosDesdeOCorte() {
 /** Rodada de 30 em 30 minutos. */
 function orcamentosRecentes() {
   oeComTrava_(function (planilha) {
-    var comeco = Date.now(), estado = { lidos: {}, novas: [], falhas: 0 }, inicio = 0, conversas;
+    var comeco = Date.now(), inicio = 0, conversas;
+    var estado = { lidos: {}, novas: [], falhas: 0, porMensagem: caEtiquetasPorMensagem_(OE_CORTE_MS, planilha) };
     oeLer_(oeEtiquetadas_(), estado, comeco);
     do {
       conversas = GmailApp.search("has:attachment newer_than:" + OE_JANELA_DIAS + "d", inicio, 100);

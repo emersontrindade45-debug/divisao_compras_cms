@@ -163,6 +163,13 @@ describe("cotacoesSincronizar — registro", () => {
     expect([cafe[8], cafe[9]]).toEqual(["Aguardando", "Aguardando"]); // enviado 09/12, prazo padrão 16/12
   });
 
+  it("Consultas guarda a HORA de quem decidiu o desfecho, não só o dia", () => {
+    projeto.cotacoesSincronizar();
+    const linha = metricas().aba("Consultas").celulas.find((l) => l[4] === "vendas@alfa.com.br")!;
+    const resposta = metricas().aba("Base_Respostas").celulas.find((l) => l[7] === "vendas@alfa.com.br")!;
+    expect((linha[13] as unknown as Date).getTime()).toBe(new Date(resposta[3] as unknown as string).getTime());
+  });
+
   it("o flow (aba Flow) decide só onde a regra não achou sinal — e precisa de recálculo, não de reler o Gmail", () => {
     projeto.cotacoesSincronizar();
     metricas().aba("Flow").celulas.push(["03/12/2026", "zeta@zeta.com.br", "RE: ...", "TIPO_NEGATIVA MOTIVO_REGIAO", "m7"]);
@@ -374,21 +381,28 @@ describe("rascunho do pedido", () => {
     aba.celulas[1] = linha;
   }
 
-  it("cria UM rascunho, com os fornecedores em cópia oculta, e não envia nada", () => {
+  it("cria UM rascunho sem nenhum destinatário e não envia nada", () => {
     prepararPedido();
     projeto.rascunhoGerarPedidos();
     expect(google.rascunhos).toHaveLength(1);
     const r = google.rascunhos[0];
-    expect(r.para).toBe(CAIXA);
-    // Alfa está marcada com 0092/2026 mas já recebeu; novo@fora.com.br voltou como inexistente: os dois ficam de fora.
-    expect(r.cco).toBe("extra@nova.com.br");
+    expect([r.para, r.cco]).toEqual(["", ""]);
     expect(r.assunto).toBe("Solicitação de Orçamento Proc. 92/2026 - Material de limpeza / Entrega: 20/12/2026");
     expect(r.corpo).toMatch(/RESPONDER ATÉ: 20\/12\/2026/);
     const linha = metricas().aba("Pedidos").celulas[1];
     expect(linha[11]).toBe(false); // caixa desmarcada
-    expect(String(linha[12])).toMatch(/^RASCUNHO CRIADO em 10\/12\/2026 12:00: 1 destinatário\(s\) em 1 rascunho\(s\)/);
+    expect(String(linha[12])).toMatch(/^RASCUNHO CRIADO em 10\/12\/2026 12:00, sem destinatários\./);
     expect(String(linha[12])).toMatch(/SEM ANEXO/);
-    expect([linha[13], linha[14]]).toEqual([1, 1]);
+    expect([linha[13], linha[14]]).toEqual(["", 1]);
+  });
+
+  // Quem recebe é escolhido no Gmail: o que estiver nessas colunas não é lido nem trava o rascunho.
+  it("ignora Para, CC, CCO e 'reenviar', mesmo com centenas de e-mails ou texto solto", () => {
+    prepararPedido({ 7: "novo@fora.com.br", 8: "fulano sem arroba", 9: Array.from({ length: 498 }, (_, i) => `f${i}@x.com`).join("; "), 10: true });
+    projeto.rascunhoGerarPedidos();
+    expect(google.rascunhos).toHaveLength(1);
+    expect(google.rascunhos[0]).toMatchObject({ para: "", cco: "" });
+    expect(google.rascunhos[0].cc || "").toBe("");
   });
 
   it("rodar de novo sem marcar a caixa não cria outro rascunho", () => {
@@ -396,20 +410,6 @@ describe("rascunho do pedido", () => {
     projeto.rascunhoGerarPedidos();
     projeto.rascunhoGerarPedidos();
     expect(google.rascunhos).toHaveLength(1);
-  });
-
-  it("'reenviar' inclui quem já recebeu; o endereço inválido continua de fora", () => {
-    prepararPedido({ 10: true });
-    projeto.rascunhoGerarPedidos();
-    expect(google.rascunhos[0].cco.split(",")).toEqual(["vendas@alfa.com.br", "extra@nova.com.br"]);
-  });
-
-  it("planilha de fornecedores ilegível: o rascunho sai só com os extras e a Situação AVISA", () => {
-    google.propriedades.delete("FORNECEDORES_PLANILHA_ID");
-    prepararPedido({ 10: true });
-    projeto.rascunhoGerarPedidos();
-    expect(google.rascunhos[0].cco).toBe("extra@nova.com.br");
-    expect(String(metricas().aba("Pedidos").celulas[1][12])).toMatch(/ATENÇÃO: planilha de fornecedores não lida \(propriedade FORNECEDORES_PLANILHA_ID ausente ou inválida\); só os e-mails extras entraram/);
   });
 
   it("pedido fora do padrão: nenhum rascunho, e a Situação diz o que corrigir", () => {
@@ -461,27 +461,6 @@ describe("rascunho do pedido", () => {
     expect(String(metricas().aba("Pedidos").celulas[1][12])).toMatch(/RESPONDER ATÉ 21\/12\/2026 \(7 dia\(s\) úteis/);
   });
 
-  it("Para e CC vão no cabeçalho do rascunho e não se repetem na cópia oculta", () => {
-    prepararPedido({ 7: "direto@um.com.br", 8: "chefia@camarasantos.sp.gov.br", 9: "direto@um.com.br, extra@nova.com.br" });
-    projeto.rascunhoGerarPedidos();
-    expect(google.rascunhos[0]).toMatchObject({ para: "direto@um.com.br", cc: "chefia@camarasantos.sp.gov.br", cco: "extra@nova.com.br" });
-    expect(metricas().aba("Pedidos").celulas[1][13]).toBe(3);
-  });
-
-  it("só 'Para' já gera o rascunho; endereço inexistente ou texto que não é e-mail impede", () => {
-    google.propriedades.delete("FORNECEDORES_PLANILHA_ID");
-    prepararPedido({ 7: "direto@um.com.br", 9: "" });
-    projeto.rascunhoGerarPedidos();
-    expect(google.rascunhos[0]).toMatchObject({ para: "direto@um.com.br", cco: "" });
-    for (const troca of [{ 7: "novo@fora.com.br" }, { 8: "fulano sem arroba" }]) {
-      montar();
-      prepararPedido(troca);
-      projeto.rascunhoGerarPedidos();
-      expect(google.rascunhos).toHaveLength(0);
-      expect(String(metricas().aba("Pedidos").celulas[1][12])).toMatch(/^CORRIGIR/);
-    }
-  });
-
   const ANTERIOR = ["Processo (N/AAAA)", "Objeto curto (vai no assunto)", "Objeto completo", "Finalidade", "Responder até (DD/MM/AAAA)",
     "Anexos (links do Drive, um por linha)", "Destinatários extras (e-mails)", "Reenviar a quem já recebeu este processo?",
     "Gerar rascunho?", "Situação (preenchida pelo script)", "Destinatários", "Rascunhos", "Local de entrega"];
@@ -494,7 +473,6 @@ describe("rascunho do pedido", () => {
       "extra@nova.com.br", false, true, "", "", "", "Almoxarifado"]];
     projeto.rascunhoAoEditar({ range: aba.getRange(2, 9) });
     expect(google.rascunhos).toHaveLength(1);
-    expect(google.rascunhos[0].cco).toBe("extra@nova.com.br");
     expect(aba.celulas[0][9]).toBe("CCO (e-mails extras)");
     expect([aba.celulas[1][5], aba.celulas[1][9], aba.celulas[1][15]]).toEqual(["20/12/2026", "extra@nova.com.br", "Almoxarifado"]);
     projeto.rascunhoPrepararAba(); // rodar de novo não insere colunas outra vez
@@ -521,7 +499,6 @@ describe("rascunho do pedido", () => {
     expect(r.html).toContain("<b>PROCESSO Nº.: 92/2026</b>");
     expect(r.imagens).toEqual(["abc"]);
     expect(r.corpo).toContain("RESPONDER ATÉ: 20/12/2026");
-    expect(r.cco).toBe("extra@nova.com.br");
     expect(String(metricas().aba("Pedidos").celulas[1][12])).not.toMatch(/SEM FORMATAÇÃO/);
   });
 
@@ -560,11 +537,11 @@ describe("rascunho do pedido", () => {
     expect(String(metricas().aba("Pedidos").celulas[1][12])).toMatch(/SEM FORMATAÇÃO/);
   });
 
-  it("CONTRATO de ponta a ponta: o rascunho gerado, depois de enviado, é registrado SEM desvio", () => {
+  it("CONTRATO de ponta a ponta: o rascunho gerado, depois de completado em Cco e enviado, é registrado SEM desvio", () => {
     prepararPedido();
     projeto.rascunhoGerarPedidos();
     const r = google.rascunhos[0];
-    google.fios.push(new FioFalso("f9", [{ id: "m99", de: CAIXA, para: r.para, cco: r.cco, assunto: r.assunto, data: "2026-12-10T14:00:00Z", corpo: r.corpo }]));
+    google.fios.push(new FioFalso("f9", [{ id: "m99", de: CAIXA, para: r.para, cco: "extra@nova.com.br", assunto: r.assunto, data: "2026-12-10T14:00:00Z", corpo: r.corpo }]));
     projeto.cotacoesSincronizar();
     const envio = metricas().aba("Base_Envios").linhas().find((l) => l[0] === "m99")!;
     expect(envio.slice(3, 10)).toEqual(["92/2026", "92/2026", "Material de limpeza", "pesquisa_de_precos", "2026-12-20", "1", ""]);
@@ -591,5 +568,104 @@ describe("instalação", () => {
     projeto.rascunhoInstalarGatilho();
     projeto.rascunhoInstalarGatilho();
     expect(google.gatilhos.map((g) => g.funcao).sort()).toEqual(["cotacoesSincronizar", "rascunhoAoEditar"]);
+  });
+});
+
+describe("etiqueta de cada e-mail (serviço Gmail API) manda no desfecho", () => {
+  let leiturasCompletas = 0;
+  let mudancas: { labelsAdded?: unknown[]; labelsRemoved?: unknown[] }[] = [];
+  let historicoVencido = false;
+  const comEtiquetas = (porEtiqueta: Record<string, string[]>) => {
+    montar();
+    leiturasCompletas = 0;
+    mudancas = [];
+    historicoVencido = false;
+    const nomes = Object.keys(porEtiqueta);
+    google.servicos.Gmail = {
+      Users: {
+        getProfile: () => { leiturasCompletas++; return { historyId: "100" }; },
+        History: {
+          list: () => {
+            if (historicoVencido) throw new Error("Requested entity was not found.");
+            return { history: mudancas, historyId: "200" };
+          },
+        },
+        Labels: { list: () => ({ labels: nomes.map((name, i) => ({ id: `L${i}`, name })) }) },
+        // Uma mensagem por página: prova que a paginação é seguida até o fim.
+        Messages: {
+          list: (_: string, o: { labelIds: string[]; pageToken?: string }) => {
+            const ids = porEtiqueta[nomes[Number(o.labelIds[0]!.slice(1))]!]!;
+            const i = Number(o.pageToken ?? 0);
+            return { messages: ids.slice(i, i + 1).map((id) => ({ id })), nextPageToken: i + 1 < ids.length ? String(i + 1) : undefined };
+          },
+        },
+      },
+    };
+    projeto = carregarProjeto<Projeto>(google, NOMES);
+  };
+  const desfecho = (email: string) => {
+    const l = metricas().aba("Consultas").linhas().find((x) => x[4] === email && x[0] === "92/2026")!;
+    return [l[10], l[12]];
+  };
+
+  it("Recusa vence o PDF anexo; Orçamento vale sem anexo", () => {
+    comEtiquetas({ Recusa: ["m2"], "Orçamento": ["outra", "m7"] });
+    projeto.cotacoesSincronizar();
+    expect(desfecho("vendas@alfa.com.br")).toEqual(["negativa", "etiqueta"]);
+    expect(desfecho("zeta@zeta.com.br")).toEqual(["orcamento", "etiqueta"]);
+    const resumo = Object.fromEntries(metricas().aba("Resumo").celulas.map((l) => [String(l[0]).trim(), l[1]]));
+    expect(resumo["Consultas respondidas, classificadas pela etiqueta do e-mail"]).toBe(2);
+  });
+
+  it("sem o serviço ligado, avisa no registro e segue pela regra", () => {
+    projeto.cotacoesSincronizar();
+    expect(desfecho("vendas@alfa.com.br")).toEqual(["orcamento", "regra"]);
+    expect(google.registros.some((r) => r.includes("serviço \"Gmail API\" desligado"))).toBe(true);
+  });
+
+  it("o nosso PDF devolvido pelo fornecedor não vira orçamento", () => {
+    const envio = google.fios.find((f) => f.id === "f1")!;
+    const dados = (i: number) => (envio.mensagens[i] as unknown as { d: { anexos?: string[] } }).d;
+    dados(0).anexos = ["TR 26-11-26.pdf"];
+    dados(1).anexos = ["TR 26-11-26.pdf"];
+    projeto.cotacoesSincronizar();
+    expect(metricas().aba("Base_Respostas").linhas().find((l) => l[0] === "m2")![8]).toBe("0");
+  });
+
+  it("a segunda rodada pede só as mudanças: etiqueta posta e tirada depois vale, sem reler tudo", () => {
+    comEtiquetas({ Recusa: ["m2"], "Orçamento": ["m7"] });
+    projeto.cotacoesSincronizar();
+    // L0 = Recusa, L1 = Orçamento: tira a Recusa de m2, põe Orçamento nela e tira o de m7.
+    mudancas = [
+      { labelsRemoved: [{ message: { id: "m2" }, labelIds: ["L0"] }] },
+      { labelsAdded: [{ message: { id: "m2" }, labelIds: ["L1", "INBOX"] }] },
+      { labelsRemoved: [{ message: { id: "m7" }, labelIds: ["L1"] }] },
+    ];
+    projeto.cotacoesRecalcular();
+    expect(leiturasCompletas).toBe(1);
+    expect(desfecho("vendas@alfa.com.br")).toEqual(["orcamento", "etiqueta"]);
+    expect(desfecho("zeta@zeta.com.br")[1]).not.toBe("etiqueta");
+    expect(metricas().aba("Base_Etiquetas").linhas().filter((l) => l[0] !== "")).toEqual([["m2", "Orçamento"]]);
+  });
+
+  it("relê tudo quando o Gmail já não guarda o ponto anterior, e depois de 7 dias", () => {
+    comEtiquetas({ Recusa: ["m2"] });
+    projeto.cotacoesSincronizar();
+    historicoVencido = true;
+    projeto.cotacoesRecalcular();
+    expect(leiturasCompletas).toBe(2);
+    expect(desfecho("vendas@alfa.com.br")).toEqual(["negativa", "etiqueta"]);
+    historicoVencido = false;
+    projeto.cotacoesRecalcular();
+    expect(leiturasCompletas).toBe(2);
+    vi.setSystemTime(new Date("2026-12-18T15:00:00Z"));
+    projeto.cotacoesRecalcular();
+    expect(leiturasCompletas).toBe(3);
+  });
+
+  it("a simulação do espelho não grava a memória das etiquetas", () => {
+    comEtiquetas({ Recusa: ["m2"] });
+    projeto.cotacoesEspelhoSimular();
+    expect(google.propriedades.get("ETIQUETAS_HISTORICO")).toBeUndefined();
   });
 });

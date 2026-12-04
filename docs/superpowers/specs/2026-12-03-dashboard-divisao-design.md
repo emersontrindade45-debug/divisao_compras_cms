@@ -139,3 +139,18 @@ Fonte completa: cópia local da caixa até 26/11/2026 (fora do repositório).
 
 2026-12-03: usuário confirmou a mudança da tela 3 junto com o layout aprovado. Plano:
 `docs/superpowers/plans/2026-12-03-dashboard-divisao-plano.md` (implementado em 2026-12-03).
+
+## Revisão de 2026-12-04: "Processos na Divisão agora" substitui "O que cobrar hoje"
+
+Pedido do usuário: processo sem passagem nova está em outro setor, então a lista de parados e a de fornecedores
+que nunca respondem saíram.
+
+- **Na Divisão:** a remessa mais recente do processo, desde 01/08/2026 (quando a etiqueta passou a ser usada), não tem
+  "5. Finalizados". A etiqueta é posta à mão na remessa.
+- **Abordagens:** (1) script grava quem tem a etiqueta numa aba e a plataforma cruza com as remessas (escolhida: o
+  Gmail é a fonte e a plataforma só lê planilha); (2) coluna nova na aba de remessas: mexeria no histórico e na
+  extração; (3) inferir pelo tempo sem passagem: é a regra que o usuário recusou.
+- **Hora da finalização:** o Gmail não informa; vale a primeira rodada (10 min) que viu a etiqueta. Em branco para o
+  que já estava etiquetado ou apareceu com o script parado.
+- Script: `scripts/apps-script/remessasFinalizadas.gs`, aba `Remessas_Finalizadas`.
+- Pedidos, consultados, orçamentos e prazo vêm de `Fichas_Base`.
