@@ -13,13 +13,14 @@ import { requireAuth } from "@/lib/auth/rbac";
 import { type Atualizado } from "@/lib/domain/painel/atualizacao";
 import { finalizadasRecentes, naDivisao, type PassagemFinalizada, type ProcessoNaDivisao } from "@/lib/domain/painel/naDivisao";
 import { resumirLicitacoes } from "@/lib/domain/painel/licitacoes";
+import { resumirMotivosDaVolta } from "@/lib/domain/painel/motivosDaVolta";
 import { resumirMotivos } from "@/lib/domain/painel/motivos";
 import { resumirPedidos } from "@/lib/domain/painel/pedidos";
-import { hojeEmSp, intervalo, lerEstado, type EstadoPeriodo, type Periodo } from "@/lib/domain/painel/periodo";
+import { dentro, hojeEmSp, intervalo, lerEstado, type EstadoPeriodo, type Periodo } from "@/lib/domain/painel/periodo";
 import { resumirProcessos } from "@/lib/domain/painel/processos";
 import { carregarOrcamentos } from "@/lib/indicadores/fornecedores";
 import {
-  carregarFichas, carregarFinalizadas, carregarLicitacoes, carregarMotivos, carregarPedidos, carregarProcessos, carregarUsuarios, type Fonte,
+  carregarFichas, carregarFinalizadas, carregarLicitacoes, carregarMotivos, carregarMotivosDaVolta, carregarPedidos, carregarProcessos, carregarUsuarios, type Fonte,
 } from "@/lib/indicadores/painelDivisao";
 
 type Parametros = ParametrosDaPlataforma & { aba?: string; periodo?: string; passo?: string; de?: string; ate?: string };
@@ -45,9 +46,16 @@ async function carregarDivisao(hoje: string): Promise<Fonte<{ lista: ProcessoNaD
 
 async function Tela({ aba, estado, periodo, hoje }: { aba: Aba; estado: EstadoPeriodo; periodo: Periodo; hoje: string }) {
   if (aba === "processos") {
-    const f = await carregarProcessos();
+    const [f, daVolta] = await Promise.all([carregarProcessos(), carregarMotivosDaVolta()]);
     if (f.estado !== "ok") return <Indisponivel oque="Processos" fonte={f} />;
-    return <TelaProcessos resumo={resumirProcessos(f, periodo)} inicio={f.inicio} de={periodo.de} atualizado={f.atualizadoEm} />;
+    const noPeriodo = f.passagens.filter((p) => dentro(p.data, periodo));
+    return (
+      <TelaProcessos
+        resumo={resumirProcessos(f, periodo)}
+        motivos={sobre(daVolta, (d) => ({ resumo: resumirMotivosDaVolta(noPeriodo, d.motivos) }))}
+        inicio={f.inicio} de={periodo.de} atualizado={f.atualizadoEm}
+      />
+    );
   }
   if (aba === "pedidos") {
     const [f, orcamentos, motivos] = await Promise.all([carregarPedidos(), carregarOrcamentos(), carregarMotivos()]);
@@ -67,8 +75,10 @@ async function Tela({ aba, estado, periodo, hoje }: { aba: Aba; estado: EstadoPe
     return <TelaLicitacoes resumo={resumirLicitacoes(f, periodo)} inicio={f.inicio} de={periodo.de} atualizado={f.atualizadoEm} />;
   }
   if (aba === "agora") {
-    const [divisao, fichas, usuarios] = await Promise.all([carregarDivisao(hoje), carregarFichas(), carregarUsuarios()]);
-    return <TelaAgora hoje={hoje} divisao={divisao} fichas={fichas} usuarios={usuarios} />;
+    const [divisao, fichas, usuarios, motivos] = await Promise.all([
+      carregarDivisao(hoje), carregarFichas(), carregarUsuarios(), carregarMotivosDaVolta(),
+    ]);
+    return <TelaAgora hoje={hoje} divisao={divisao} fichas={fichas} usuarios={usuarios} motivos={motivos} />;
   }
   const [processos, pedidos, licitacoes, divisao] = await Promise.all([
     carregarProcessos(), carregarPedidos(), carregarLicitacoes(), carregarDivisao(hoje),

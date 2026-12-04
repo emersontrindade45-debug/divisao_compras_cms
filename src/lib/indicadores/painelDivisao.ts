@@ -7,6 +7,7 @@ import {
 import { juntarLicitacoes, type DadosLicitacoes } from "@/lib/domain/painel/licitacoes";
 import { lerFinalizadas, type Finalizadas } from "@/lib/domain/painel/naDivisao";
 import { juntarMotivos, type DadosMotivos } from "@/lib/domain/painel/motivos";
+import { lerMotivosDaVolta, type MotivosDaVolta } from "@/lib/domain/painel/motivosDaVolta";
 import { lerUsuarios, type Usuarios } from "@/lib/domain/painel/usuarios";
 import { juntarPedidos, type DadosPedidos } from "@/lib/domain/painel/pedidos";
 import { lerAbasDeRemessas, type DadosProcessos } from "@/lib/domain/painel/processos";
@@ -123,6 +124,15 @@ export const carregarUsuarios = fonte<{ usuarios: Usuarios } & Atualizado>(
   async (id) => {
     const linhas = await lerAbaAutenticado(id, "Remessas_Usuarios");
     const r = lerUsuarios(linhas);
+    return r.ok ? { ...r, atualizadoEm: lerCarimbo(linhas.slice(0, 1)) } : r;
+  },
+);
+
+export const carregarMotivosDaVolta = fonte<{ motivos: MotivosDaVolta } & Atualizado>(
+  "à aba “Remessas_Motivos” (criada pelo script remessasFinalizadas)",
+  async (id) => {
+    const linhas = await lerAbaAutenticado(id, "Remessas_Motivos");
+    const r = lerMotivosDaVolta(linhas);
     return r.ok ? { ...r, atualizadoEm: lerCarimbo(linhas.slice(0, 1)) } : r;
   },
 );

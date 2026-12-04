@@ -1,11 +1,14 @@
 import { PageHeader } from "@/components/common/PageHeader";
 import { DetalheDaFicha } from "@/components/fichas/DetalheDaFicha";
 import { ListaDeFichas } from "@/components/fichas/ListaDeFichas";
+import { VoltasDoProcesso } from "@/components/fichas/VoltasDoProcesso";
 import { Indisponivel } from "@/components/painel/pecas";
 import { requireAuth } from "@/lib/auth/rbac";
 import { buscarFichas, chaveDigitada } from "@/lib/domain/painel/fichas";
 import { hojeEmSp } from "@/lib/domain/painel/periodo";
-import { carregarCotacoesDasFichas, carregarFichas, carregarFornecedoresDasFichas } from "@/lib/indicadores/painelDivisao";
+import {
+  carregarCotacoesDasFichas, carregarFichas, carregarFornecedoresDasFichas, carregarMotivosDaVolta, carregarProcessos,
+} from "@/lib/indicadores/painelDivisao";
 
 type Parametros = { q?: string; processo?: string; cotacao?: string; situacao?: string };
 
@@ -34,6 +37,7 @@ export default async function FichasPage({ searchParams }: { searchParams: Promi
           fornecedores={await carregarFornecedoresDasFichas()}
           cotacaoPedida={Number(p.cotacao) || null}
           situacao={p.situacao ?? null}
+          voltas={<VoltasDoProcesso processo={ficha.processo} passagens={await carregarProcessos()} motivos={await carregarMotivosDaVolta()} />}
           hoje={hoje}
           atualizado={fichas.atualizadoEm}
         />
