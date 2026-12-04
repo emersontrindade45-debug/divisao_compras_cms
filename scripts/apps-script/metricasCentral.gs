@@ -518,7 +518,7 @@ function mcRecebidos_(planilha, relato) {
   var flowLinhas = lvLer_(lvAba_(planilha, CA_ABA_FLOW, CA_COL_FLOW), CA_COL_FLOW.length);
   var flow = caLerFlow_(flowLinhas).porId;
   var motivos = typeof caLerMotivos_ === "function" ? caLerMotivos_(planilha) : {};
-  var porMensagem = caEtiquetasPorMensagem_(CA_CORTE_MS) || {};
+  var porMensagem = caEtiquetasPorMensagem_(CA_CORTE_MS, planilha) || {};
   var vistos = {}, saida = [];
   lvLer_(lvAba_(planilha, CA_ABA_RESP, CA_COL_RESP), CA_COL_RESP.length).forEach(function (l) {
     var id = String(l[0]), tipo = String(l[4]);

@@ -39,6 +39,10 @@ As mesmas etiquetas mandam no desfecho das consultas (`Consultas`, `Por mês`, `
 Ler a etiqueta de cada e-mail exige o serviço avançado **Gmail API** no projeto Apps Script (Serviços → + → Gmail
 API). Sem ele o registro mostra `ATENÇÃO` e vale só a etiqueta da conversa inteira.
 
+A primeira rodada lê as etiquetas desde o corte e guarda na aba `Base_Etiquetas`. As seguintes pedem ao Gmail só o
+que mudou desde a anterior (inclusive etiqueta posta agora em e-mail antigo). Tudo é relido a cada 7 dias, ou quando o
+Gmail já não guarda o ponto anterior. Não editar a aba à mão.
+
 ## Prazos e limites
 
 - O contador roda a cada 30 minutos e o dashboard relê a planilha a cada 5: um e-mail aparece na tela em cerca de

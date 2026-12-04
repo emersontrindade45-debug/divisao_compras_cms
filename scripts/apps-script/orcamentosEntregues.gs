@@ -280,7 +280,7 @@ function oeEtiquetadas_() {
 function orcamentosDesdeOCorte() {
   oeComTrava_(function (planilha, props) {
     var comeco = Date.now(), posicao = Number(props.getProperty(OE_PROP_POSICAO)) || 0;
-    var estado = { lidos: {}, novas: [], falhas: 0, porMensagem: caEtiquetasPorMensagem_(OE_CORTE_MS) }, fim = false;
+    var estado = { lidos: {}, novas: [], falhas: 0, porMensagem: caEtiquetasPorMensagem_(OE_CORTE_MS, planilha) }, fim = false;
     oeLer_(oeEtiquetadas_(), estado, comeco);
     while (!fim && Date.now() - comeco < OE_TEMPO_MS) {
       var conversas = GmailApp.search("has:attachment after:" + Math.floor(OE_CORTE_MS / 1000), posicao, 50);
@@ -300,7 +300,7 @@ function orcamentosDesdeOCorte() {
 function orcamentosRecentes() {
   oeComTrava_(function (planilha) {
     var comeco = Date.now(), inicio = 0, conversas;
-    var estado = { lidos: {}, novas: [], falhas: 0, porMensagem: caEtiquetasPorMensagem_(OE_CORTE_MS) };
+    var estado = { lidos: {}, novas: [], falhas: 0, porMensagem: caEtiquetasPorMensagem_(OE_CORTE_MS, planilha) };
     oeLer_(oeEtiquetadas_(), estado, comeco);
     do {
       conversas = GmailApp.search("has:attachment newer_than:" + OE_JANELA_DIAS + "d", inicio, 100);

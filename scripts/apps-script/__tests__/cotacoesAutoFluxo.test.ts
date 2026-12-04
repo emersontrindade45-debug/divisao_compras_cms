@@ -565,11 +565,24 @@ describe("instalação", () => {
 });
 
 describe("etiqueta de cada e-mail (serviço Gmail API) manda no desfecho", () => {
+  let leiturasCompletas = 0;
+  let mudancas: { labelsAdded?: unknown[]; labelsRemoved?: unknown[] }[] = [];
+  let historicoVencido = false;
   const comEtiquetas = (porEtiqueta: Record<string, string[]>) => {
     montar();
+    leiturasCompletas = 0;
+    mudancas = [];
+    historicoVencido = false;
     const nomes = Object.keys(porEtiqueta);
     google.servicos.Gmail = {
       Users: {
+        getProfile: () => { leiturasCompletas++; return { historyId: "100" }; },
+        History: {
+          list: () => {
+            if (historicoVencido) throw new Error("Requested entity was not found.");
+            return { history: mudancas, historyId: "200" };
+          },
+        },
         Labels: { list: () => ({ labels: nomes.map((name, i) => ({ id: `L${i}`, name })) }) },
         // Uma mensagem por página: prova que a paginação é seguida até o fim.
         Messages: {
@@ -610,5 +623,42 @@ describe("etiqueta de cada e-mail (serviço Gmail API) manda no desfecho", () =>
     dados(1).anexos = ["TR 26-11-26.pdf"];
     projeto.cotacoesSincronizar();
     expect(metricas().aba("Base_Respostas").linhas().find((l) => l[0] === "m2")![8]).toBe("0");
+  });
+
+  it("a segunda rodada pede só as mudanças: etiqueta posta e tirada depois vale, sem reler tudo", () => {
+    comEtiquetas({ Recusa: ["m2"], "Orçamento": ["m7"] });
+    projeto.cotacoesSincronizar();
+    // L0 = Recusa, L1 = Orçamento: tira a Recusa de m2, põe Orçamento nela e tira o de m7.
+    mudancas = [
+      { labelsRemoved: [{ message: { id: "m2" }, labelIds: ["L0"] }] },
+      { labelsAdded: [{ message: { id: "m2" }, labelIds: ["L1", "INBOX"] }] },
+      { labelsRemoved: [{ message: { id: "m7" }, labelIds: ["L1"] }] },
+    ];
+    projeto.cotacoesRecalcular();
+    expect(leiturasCompletas).toBe(1);
+    expect(desfecho("vendas@alfa.com.br")).toEqual(["orcamento", "etiqueta"]);
+    expect(desfecho("zeta@zeta.com.br")[1]).not.toBe("etiqueta");
+    expect(metricas().aba("Base_Etiquetas").linhas().filter((l) => l[0] !== "")).toEqual([["m2", "Orçamento"]]);
+  });
+
+  it("relê tudo quando o Gmail já não guarda o ponto anterior, e depois de 7 dias", () => {
+    comEtiquetas({ Recusa: ["m2"] });
+    projeto.cotacoesSincronizar();
+    historicoVencido = true;
+    projeto.cotacoesRecalcular();
+    expect(leiturasCompletas).toBe(2);
+    expect(desfecho("vendas@alfa.com.br")).toEqual(["negativa", "etiqueta"]);
+    historicoVencido = false;
+    projeto.cotacoesRecalcular();
+    expect(leiturasCompletas).toBe(2);
+    vi.setSystemTime(new Date("2026-12-18T15:00:00Z"));
+    projeto.cotacoesRecalcular();
+    expect(leiturasCompletas).toBe(3);
+  });
+
+  it("a simulação do espelho não grava a memória das etiquetas", () => {
+    comEtiquetas({ Recusa: ["m2"] });
+    projeto.cotacoesEspelhoSimular();
+    expect(google.propriedades.get("ETIQUETAS_HISTORICO")).toBeUndefined();
   });
 });
