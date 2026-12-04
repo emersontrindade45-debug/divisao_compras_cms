@@ -72,16 +72,16 @@ describe("fichaProcesso: cotações", () => {
       remessa("01/12/2026", rotulo, "e", "19:20"),
     ],
     hist: [
-      ["210/2025", "sideoutpro.com.br", "29/08/2025 12:17:39", "3", "orçamento", "01/09/2025 08:24:43"],
-      ["210/2025", "walverde.com.br", "29/08/2025 12:17:39", "3", "orçamento", "29/08/2025 13:55:14"],
+      ["210/2025", "fornecedor-dois.com.br", "29/08/2025 12:17:39", "3", "orçamento", "01/09/2025 08:24:43"],
+      ["210/2025", "fornecedor-um.com.br", "29/08/2025 12:17:39", "3", "orçamento", "29/08/2025 13:55:14"],
     ],
     rod: [["210/2025", "29/08/2025 00:00:00", "46"], ["210/2025", "11/06/2026 00:00:00", "314"]],
     cons: [
-      consulta("210/2025", "a@walverde.com.br", "orcamento", "", "24/06/2026 11:51:42", "25/06/2026 12:06:24"),
-      consulta("210/2025", "a@walverde.com.br", "aguardando", "", "03/12/2026 13:32:15"),
-      consulta("210/2025", "b@spacemaker.com.br", "duvida", "", "03/12/2026 13:32:15", "03/12/2026 13:36:00"),
+      consulta("210/2025", "a@fornecedor-um.com.br", "orcamento", "", "24/06/2026 11:51:42", "25/06/2026 12:06:24"),
+      consulta("210/2025", "a@fornecedor-um.com.br", "aguardando", "", "03/12/2026 13:32:15"),
+      consulta("210/2025", "b@fornecedor-tres.com.br", "duvida", "", "03/12/2026 13:32:15", "03/12/2026 13:36:00"),
     ],
-    orc: [["01/09/2025 08:24:37", "sideoutpro.com.br", "210/2025"], ["08/09/2025 15:32:52", "walverde.com.br", "210/2025"], ["25/06/2026 12:06:24", "walverde.com.br", "210/2025"]],
+    orc: [["01/09/2025 08:24:37", "fornecedor-dois.com.br", "210/2025"], ["08/09/2025 15:32:52", "fornecedor-um.com.br", "210/2025"], ["25/06/2026 12:06:24", "fornecedor-um.com.br", "210/2025"]],
     env: [["03/12/2026 13:32:15", "210/2025", "Arquivos", "2026-12-17", ""]],
   });
   const [primeira, segunda, terceira] = cotacoes(r, "210/2025");
