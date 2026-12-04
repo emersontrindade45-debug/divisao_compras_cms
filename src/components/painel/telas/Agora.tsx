@@ -6,7 +6,7 @@ import type { PassagemFinalizada, ProcessoNaDivisao } from "@/lib/domain/painel/
 import { dataCurta } from "@/lib/domain/painel/periodo";
 import { CATEGORIAS_PROCESSO, voltou } from "@/lib/domain/painel/processos";
 import {
-  atribuicao, EQUIPE_DE_AJUSTE, INICIO_USUARIOS, resumirUsuarios, type Usuarios,
+  atribuicao, EQUIPE_DE_COTACAO, INICIO_USUARIOS, resumirUsuarios, type Usuarios,
 } from "@/lib/domain/painel/usuarios";
 import type { Fonte } from "@/lib/indicadores/painelDivisao";
 import { num } from "../formato";
@@ -55,7 +55,7 @@ export function TelaAgora({ hoje, divisao, fichas, usuarios }: {
       {porUsuario && (
         <Numeros>
           <Numero titulo="Com analistas" valor={num(porUsuario.analise)} descricao={`ETP, TR e Edital · desde ${desde}`} atualizado={atualizadoEm} />
-          <Numero titulo="Em ajuste ou correção" valor={num(porUsuario.ajuste)} descricao={`${EQUIPE_DE_AJUSTE.join(", ")} · desde ${desde}`} atualizado={atualizadoEm} />
+          <Numero titulo="Em cotação" valor={num(porUsuario.cotacao)} descricao={`${EQUIPE_DE_COTACAO.join(", ")} · desde ${desde}`} atualizado={atualizadoEm} />
           <Numero titulo="Sem usuário etiquetado" valor={num(porUsuario.sem)} descricao={`chegaram desde ${desde}`} atualizado={atualizadoEm} />
         </Numeros>
       )}

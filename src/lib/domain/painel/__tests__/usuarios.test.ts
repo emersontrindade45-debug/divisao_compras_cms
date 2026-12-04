@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import { atribuicao, lerUsuarios, resumirUsuarios, SEM_USUARIO } from "../usuarios";
 
 const CAB = ["ID do E-mail", "Usuários", "atualizado em 04/12/2026 10:00"];
-const usuarios = new Map([["a", ["Mari"]], ["b", ["Emerson"]], ["c", ["Hélia", "Lisandro"]], ["v", ["Douglas"]]]);
+const usuarios = new Map([["a", ["Mari"]], ["b", ["Emerson"]], ["c", ["Hélia", "Lisandro"]], ["v", ["Douglas"]], ["p", ["Pedro"]]]);
 const passagem = (idEmail: string | null, data = "2026-12-01") => ({ data, idEmail });
 
 describe("usuários da remessa", () => {
-  it("analista = ETP, TR e Edital; Hélia, Douglas e Emerson = ajuste ou correção", () => {
+  it("analista = ETP, TR e Edital; Hélia, Douglas, Emerson e Pedro = cotação", () => {
     expect(atribuicao(passagem("a"), usuarios)?.motivo).toBe("ETP, TR e Edital");
-    expect(atribuicao(passagem("b"), usuarios)?.motivo).toBe("Ajuste ou correção");
-    expect(atribuicao(passagem("c"), usuarios)?.motivo).toBe("Ajuste ou correção + ETP, TR e Edital");
+    expect(atribuicao(passagem("b"), usuarios)?.motivo).toBe("Cotação");
+    expect(atribuicao(passagem("p"), usuarios)?.motivo).toBe("Cotação");
+    expect(atribuicao(passagem("c"), usuarios)?.motivo).toBe("Cotação + ETP, TR e Edital");
     expect(atribuicao(passagem("zz"), usuarios)).toMatchObject({ nomes: [], motivo: SEM_USUARIO });
   });
 
@@ -19,7 +20,7 @@ describe("usuários da remessa", () => {
 
   it("resume só o que é considerado", () => {
     const r = resumirUsuarios([passagem("a"), passagem("c"), passagem(null), passagem("v", "2026-11-30")], usuarios);
-    expect(r).toMatchObject({ consideradas: 3, analise: 2, ajuste: 1, sem: 1 });
+    expect(r).toMatchObject({ consideradas: 3, analise: 2, cotacao: 1, sem: 1 });
     expect(r.porNome).toEqual([
       { rotulo: "Hélia", valor: 1 }, { rotulo: "Lisandro", valor: 1 }, { rotulo: "Mari", valor: 1 }, { rotulo: SEM_USUARIO, valor: 1 },
     ]);

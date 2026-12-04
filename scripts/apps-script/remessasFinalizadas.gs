@@ -25,7 +25,7 @@ var RF_COL_USUARIOS = ["ID do E-mail", "Usuários"];
 var RF_USUARIOS_DESDE = 1796094000; // 01/12/2026 00:00 em São Paulo, em segundos
 // [nome na plataforma, etiqueta no Gmail]. "1. Analistas" só aparece quando não há o nome de quem analisa.
 var RF_USUARIOS = [
-  ["Hélia", "0. Helia"], ["Douglas", "2. Douglas"], ["Emerson", "3. Emerson"],
+  ["Hélia", "0. Helia"], ["Douglas", "2. Douglas"], ["Emerson", "3. Emerson"], ["Pedro", "4. Pedro"],
   ["Mari", "Mari"], ["Lisandro", "Lisandro"], ["Analistas", "1. Analistas"],
 ];
 

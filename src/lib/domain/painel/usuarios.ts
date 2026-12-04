@@ -4,12 +4,12 @@
  */
 
 export const INICIO_USUARIOS = "2026-12-01";
-/** Analistas fazem ETP, TR e Edital; com os demais, o processo veio para ajuste ou correção. */
+/** Analistas fazem ETP, TR e Edital; com os demais, o processo está em cotação. */
 const ANALISTAS = ["Mari", "Lisandro", "Analistas"];
-export const EQUIPE_DE_AJUSTE = ["Hélia", "Douglas", "Emerson"];
+export const EQUIPE_DE_COTACAO = ["Hélia", "Douglas", "Emerson", "Pedro"];
 
 export const MOTIVO_ANALISE = "ETP, TR e Edital";
-export const MOTIVO_AJUSTE = "Ajuste ou correção";
+export const MOTIVO_COTACAO = "Cotação";
 export const SEM_USUARIO = "Sem usuário etiquetado";
 
 /** id do e-mail da remessa → nomes das pessoas etiquetadas. */
@@ -32,7 +32,7 @@ export function lerUsuarios(linhas: string[][]): { ok: true; usuarios: Usuarios 
 export interface Atribuicao {
   nomes: string[];
   analise: boolean;
-  ajuste: boolean;
+  cotacao: boolean;
   motivo: string;
 }
 
@@ -41,9 +41,9 @@ export function atribuicao(p: { data: string; idEmail: string | null }, usuarios
   if (p.data < INICIO_USUARIOS) return null;
   const nomes = (p.idEmail && usuarios.get(p.idEmail)) || [];
   const analise = nomes.some((n) => ANALISTAS.includes(n));
-  const ajuste = nomes.some((n) => EQUIPE_DE_AJUSTE.includes(n));
-  const motivo = [ajuste && MOTIVO_AJUSTE, analise && MOTIVO_ANALISE].filter(Boolean).join(" + ") || SEM_USUARIO;
-  return { nomes, analise, ajuste, motivo };
+  const cotacao = nomes.some((n) => EQUIPE_DE_COTACAO.includes(n));
+  const motivo = [cotacao && MOTIVO_COTACAO, analise && MOTIVO_ANALISE].filter(Boolean).join(" + ") || SEM_USUARIO;
+  return { nomes, analise, cotacao, motivo };
 }
 
 /** Contagens das remessas desde o início; processo com duas pessoas conta para cada uma. */
@@ -54,7 +54,7 @@ export function resumirUsuarios(passagens: { data: string; idEmail: string | nul
   return {
     consideradas: todas.length,
     analise: todas.filter((a) => a.analise).length,
-    ajuste: todas.filter((a) => a.ajuste).length,
+    cotacao: todas.filter((a) => a.cotacao).length,
     sem: todas.filter((a) => !a.nomes.length).length,
     porNome: [...porNome].map(([rotulo, valor]) => ({ rotulo, valor }))
       .sort((a, b) => b.valor - a.valor || a.rotulo.localeCompare(b.rotulo)),

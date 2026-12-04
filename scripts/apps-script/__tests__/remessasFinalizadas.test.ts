@@ -6,7 +6,7 @@ import { lerFinalizadas } from "../../../src/lib/domain/painel/naDivisao";
 import { lerUsuarios } from "../../../src/lib/domain/painel/usuarios";
 import { lerCarimbo } from "../../../src/lib/domain/painel/atualizacao";
 
-const PESSOAS = ["0. Helia", "1. Analistas", "2. Douglas", "3. Emerson", "Mari", "Lisandro"];
+const PESSOAS = ["0. Helia", "1. Analistas", "2. Douglas", "3. Emerson", "4. Pedro", "Mari", "Lisandro"];
 type Celulas = string[][];
 
 /** Gmail e planilha em memória; `finalizadas` e `pessoas` (ids por etiqueta) mudam entre as rodadas. */
@@ -98,9 +98,9 @@ describe("remessas finalizadas", () => {
 
   it("grava com quem está cada remessa desde 01/12; 'Analistas' cede ao nome; quem perde a etiqueta sai", () => {
     const a = ambiente();
-    a.estado.pessoas = { "3. Emerson": ["x"], "Mari": ["y"], "1. Analistas": ["y", "z"], "0. Helia": ["x"] };
+    a.estado.pessoas = { "3. Emerson": ["x"], "Mari": ["y"], "1. Analistas": ["y", "z"], "0. Helia": ["x"], "4. Pedro": ["w"] };
     a.rodar(0);
-    expect(a.usuarios()).toEqual({ x: ["Hélia", "Emerson"], y: ["Mari"], z: ["Analistas"] });
+    expect(a.usuarios()).toEqual({ x: ["Hélia", "Emerson"], y: ["Mari"], z: ["Analistas"], w: ["Pedro"] });
     expect(new Set(a.estado.consultas)).toEqual(new Set([`after:${Date.parse("2026-12-01T00:00:00-03:00") / 1000}`]));
     a.estado.pessoas = {};
     a.rodar(10);
