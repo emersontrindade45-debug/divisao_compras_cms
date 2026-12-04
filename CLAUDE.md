@@ -262,7 +262,7 @@ para todo o projeto.
 | infra | [hive/squads/infra/LICOES.md](hive/squads/infra/LICOES.md) | 7, 15–19, 21, 22, 26–29, 31, 32, 43, 50, 51, 55, 57–60, 82, 94, 132, 153 |
 | conformidade | [hive/squads/conformidade/LICOES.md](hive/squads/conformidade/LICOES.md) | 10, 68, 70, 75–77, 86, 110, 111, 115–118, 125 |
 | pesquisa-precos | [hive/squads/pesquisa-precos/LICOES.md](hive/squads/pesquisa-precos/LICOES.md) | 11, 64–67, 73, 74, 83–85, 87, 88, 90–93, 95–98, 100–105, 107–109, 112–114, 119–124, 126, 127 |
-| email-cotacoes | [hive/squads/email-cotacoes/LICOES.md](hive/squads/email-cotacoes/LICOES.md) | 78, 79, 131, 133, 136, 137, 140–147, 149–152, 154–157, 160 |
+| email-cotacoes | [hive/squads/email-cotacoes/LICOES.md](hive/squads/email-cotacoes/LICOES.md) | 78, 79, 131, 133, 136, 137, 140–147, 149–152, 154–157, 160, 161 |
 
 Transversais abaixo (no CLAUDE.md): 3, 8, 9, 12, 14, 20, 23–25, 30, 33, 35, 39, 45, 53, 61, 63, 69, 80, 81.
 

@@ -36,3 +36,5 @@ Transversal no CLAUDE.md da raiz: §9.3 (o sistema não envia e-mail de cotaçã
 
 ## Orçamentos e rodadas
 160. Resposta encaminhada devolve os NOSSOS anexos (TR, "Modelo_Orçamento"): não são orçamento. Ao contar orçamento, excluir anexo com o nome dos que enviamos e respeitar a etiqueta Recusa/Dúvida; processo que volta à Divisão se conta por rodada (remessa → pedido → respostas), nunca somado.
+
+161. (2026-12-04) Processo sem remessa nova NÃO está parado: está tramitando em outro setor. "Na Divisão" = a remessa mais recente sem a etiqueta "5. Finalizados"; antes de inferir estado a partir de ausência de registro, confirmar com o usuário o que a ausência significa.
