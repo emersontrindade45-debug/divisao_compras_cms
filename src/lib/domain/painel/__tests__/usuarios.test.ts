@@ -14,12 +14,13 @@ describe("usuários da remessa", () => {
     expect(atribuicao(passagem("zz"), usuarios)).toMatchObject({ nomes: [], motivo: SEM_USUARIO });
   });
 
-  it("antes de 01/12/2026 não afirma nada, nem com etiqueta", () => {
-    expect(atribuicao(passagem("v", "2026-11-30"), usuarios)).toBeNull();
+  it("antes de 16/11/2026 não afirma nada, nem com etiqueta", () => {
+    expect(atribuicao(passagem("v", "2026-11-15"), usuarios)).toBeNull();
+    expect(atribuicao(passagem("p", "2026-11-16"), usuarios)?.motivo).toBe("Cotação");
   });
 
   it("resume só o que é considerado", () => {
-    const r = resumirUsuarios([passagem("a"), passagem("c"), passagem(null), passagem("v", "2026-11-30")], usuarios);
+    const r = resumirUsuarios([passagem("a"), passagem("c"), passagem(null), passagem("v", "2026-11-15")], usuarios);
     expect(r).toMatchObject({ consideradas: 3, analise: 2, cotacao: 1, sem: 1 });
     expect(r.porNome).toEqual([
       { rotulo: "Hélia", valor: 1 }, { rotulo: "Lisandro", valor: 1 }, { rotulo: "Mari", valor: 1 }, { rotulo: SEM_USUARIO, valor: 1 },

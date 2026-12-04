@@ -6,7 +6,7 @@
  * posta: "Finalizada vista em" é a primeira rodada que a encontrou (precisão de RF_MINUTOS). Fica em branco para o que
  * já estava etiquetado na instalação e para o que apareceu depois de o script ficar parado.
  *
- * Na mesma rodada grava a aba "Remessas_Usuarios": com quem está cada remessa chegada desde 01/12/2026, pelas
+ * Na mesma rodada grava a aba "Remessas_Usuarios": com quem está cada remessa chegada desde 16/11/2026, pelas
  * etiquetas das pessoas.
  *
  * INSTALAÇÃO (projeto "1. Classificação Emails", logado como compras@, serviço "Gmail API" ligado): colar este arquivo e
@@ -22,7 +22,7 @@ var RF_FOLGA_MIN = 60; // parado há mais que isto: a hora da primeira vista já
 var RF_FUSO = "America/Sao_Paulo";
 var RF_ABA_USUARIOS = "Remessas_Usuarios";
 var RF_COL_USUARIOS = ["ID do E-mail", "Usuários"];
-var RF_USUARIOS_DESDE = 1796094000; // 01/12/2026 00:00 em São Paulo, em segundos
+var RF_USUARIOS_DESDE = 1794798000; // 16/11/2026 00:00 em São Paulo, em segundos
 // [nome na plataforma, etiqueta no Gmail]. "1. Analistas" só aparece quando não há o nome de quem analisa.
 var RF_USUARIOS = [
   ["Hélia", "0. Helia"], ["Douglas", "2. Douglas"], ["Emerson", "3. Emerson"], ["Pedro", "4. Pedro"],
@@ -65,7 +65,7 @@ function rfEmailsCom_(etiquetas, consulta) {
   return ids;
 }
 
-/** Linhas [id do e-mail, "Nome; Nome"] das remessas desde 01/12/2026 que têm etiqueta de pessoa. */
+/** Linhas [id do e-mail, "Nome; Nome"] das remessas desde 16/11/2026 que têm etiqueta de pessoa. */
 function rfUsuariosLinhas_() {
   var ids = rfIdsDasEtiquetas_([RF_ETIQUETAS[0]].concat(RF_USUARIOS.map(function (u) { return u[1]; })));
   var nomes = {};
@@ -113,7 +113,7 @@ function finalizadasSincronizar() {
     // Depois das finalizadas: etiqueta de pessoa renomeada não pode parar a lista de quem está na Divisão.
     var usuarios = rfUsuariosLinhas_();
     rfGravar_(planilha, RF_ABA_USUARIOS, RF_COL_USUARIOS, usuarios, carimbo);
-    Logger.log("Remessas finalizadas: " + linhas.length + " | com usuário desde 01/12: " + usuarios.length);
+    Logger.log("Remessas finalizadas: " + linhas.length + " | com usuário desde 16/11: " + usuarios.length);
   } finally {
     trava.releaseLock();
   }
