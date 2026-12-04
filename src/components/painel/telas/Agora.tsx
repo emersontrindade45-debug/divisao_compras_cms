@@ -2,6 +2,7 @@ import Link from "next/link";
 import { linkDaFicha } from "@/components/fichas/pecas";
 import type { Atualizado } from "@/lib/domain/painel/atualizacao";
 import type { Ficha } from "@/lib/domain/painel/fichas";
+import { motivoDaPassagem, type MotivosDaVolta } from "@/lib/domain/painel/motivosDaVolta";
 import type { PassagemFinalizada, ProcessoNaDivisao } from "@/lib/domain/painel/naDivisao";
 import { dataCurta } from "@/lib/domain/painel/periodo";
 import { CATEGORIAS_PROCESSO, voltou } from "@/lib/domain/painel/processos";
@@ -21,11 +22,12 @@ const processo = (n: string) => <Link key={n} href={linkDaFicha(n)} className="f
 const chegada = (p: { data: string; hora: string }) => `${dataCurta(p.data)}${p.hora ? ` ${p.hora}` : ""}`;
 const tempo = (dias: number) => (dias === 0 ? "menos de 1 dia útil" : dias === 1 ? "1 dia útil" : `${dias} dias úteis`);
 
-export function TelaAgora({ hoje, divisao, fichas, usuarios }: {
+export function TelaAgora({ hoje, divisao, fichas, usuarios, motivos }: {
   hoje: string;
   divisao: Fonte<{ lista: ProcessoNaDivisao[]; finalizadas: PassagemFinalizada[] } & Atualizado>;
   fichas: Fonte<{ fichas: Ficha[] } & Atualizado>;
   usuarios: Fonte<{ usuarios: Usuarios } & Atualizado>;
+  motivos: Fonte<{ motivos: MotivosDaVolta } & Atualizado>;
 }) {
   const titulo = (
     <Intro titulo="Processos na Divisão agora">
@@ -60,6 +62,7 @@ export function TelaAgora({ hoje, divisao, fichas, usuarios }: {
         </Numeros>
       )}
       {usuarios.estado !== "ok" && <Indisponivel oque="Usuários de cada processo" fonte={usuarios} />}
+      {motivos.estado !== "ok" && <Indisponivel oque="Motivos das voltas" fonte={motivos} />}
       {fichas.estado !== "ok" && <Indisponivel oque="Pedidos e orçamentos de cada processo" fonte={fichas} />}
       <Grade>
         <Quadro atualizado={atualizadoEm} titulo="Quais processos estão na Divisão" explica={`Os que chegaram por último primeiro; usuários a partir de ${desde}; clique no número para ver a ficha`} largo>
@@ -74,7 +77,9 @@ export function TelaAgora({ hoje, divisao, fichas, usuarios }: {
                   <span key="u">{u.nomes !== "–" && <span className="block font-medium">{u.nomes}</span>}<span className="block text-xs text-muted-foreground">{u.motivo}</span></span>
                 );
                 const numero = <span key="p">{processo(p.processo)}<span className="block text-xs text-muted-foreground">{p.categoria}</span></span>;
-                return [numero, comQuem, chegada(p), tempo(p.dias), `${p.ordem}ª`,
+                const motivo = motivos.estado === "ok" ? motivoDaPassagem(p, motivos.motivos) : "";
+                const passagem = <span key="v">{p.ordem}ª{motivo && <span className="block max-w-36 text-xs whitespace-normal text-muted-foreground">{motivo}</span>}</span>;
+                return [numero, comQuem, chegada(p), tempo(p.dias), passagem,
                   <span key="s" className="block min-w-36 whitespace-normal">{f?.situacaoAtual ?? "–"}</span>, f ? f.consultados : "–", f ? f.orcamentos : "–", f?.responderAte || "–"];
               })}
             />

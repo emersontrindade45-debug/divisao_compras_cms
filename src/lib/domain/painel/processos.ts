@@ -83,7 +83,7 @@ export function lerAbasDeRemessas(
   return { ok: true, passagens, inicio: passagens[0]?.data ?? null, descartadas };
 }
 
-export const voltou = (p: Passagem) => p.ordem > PASSAGENS_OBRIGATORIAS;
+export const voltou = (p: Pick<Passagem, "ordem">) => p.ordem > PASSAGENS_OBRIGATORIAS;
 
 function totais(lista: Passagem[]) {
   const processos = new Set(lista.map((p) => p.processo)).size;

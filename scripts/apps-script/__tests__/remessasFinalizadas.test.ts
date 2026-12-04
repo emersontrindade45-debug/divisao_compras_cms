@@ -3,6 +3,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { lerFinalizadas } from "../../../src/lib/domain/painel/naDivisao";
+import { lerMotivosDaVolta } from "../../../src/lib/domain/painel/motivosDaVolta";
 import { lerUsuarios } from "../../../src/lib/domain/painel/usuarios";
 import { lerCarimbo } from "../../../src/lib/domain/painel/atualizacao";
 
@@ -12,7 +13,7 @@ type Celulas = string[][];
 /** Gmail e planilha em memória; `finalizadas` e `pessoas` (ids por etiqueta) mudam entre as rodadas. */
 function ambiente() {
   const estado = {
-    finalizadas: ["a", "b"], pessoas: {} as Record<string, string[]>, semEtiqueta: "", agora: Date.UTC(2026, 11, 4, 13, 0),
+    finalizadas: ["a", "b"], pessoas: {} as Record<string, string[]>, etiquetasDeMotivo: [] as string[], semEtiqueta: "", agora: Date.UTC(2026, 11, 4, 13, 0),
     abas: {} as Record<string, Celulas>, consultas: [] as string[],
     get celulas() { return this.abas["Remessas_Finalizadas"]!; },
   };
@@ -46,7 +47,7 @@ function ambiente() {
     SpreadsheetApp: { openById: () => ({ getSheetByName: (n: string) => (estado.abas[n] ? abaDe(n) : null), insertSheet: criar }) },
     Utilities: { formatDate: (d: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(d).replace(",", "") },
     Gmail: { Users: {
-      Labels: { list: () => ({ labels: ["REMESSAS", "5. Finalizados", ...PESSOAS].filter((n) => n !== estado.semEtiqueta).map((n) => ({ id: n, name: n })) }) },
+      Labels: { list: () => ({ labels: ["REMESSAS", "5. Finalizados", ...PESSOAS, ...estado.etiquetasDeMotivo].filter((n) => n !== estado.semEtiqueta).map((n) => ({ id: n, name: n })) }) },
       Messages: { list: (_: string, o: { labelIds: string[]; q?: string }) => {
         const etiqueta = o.labelIds[1]!;
         if (o.q) estado.consultas.push(o.q);
@@ -64,7 +65,11 @@ function ambiente() {
     const r = lerUsuarios(estado.abas["Remessas_Usuarios"]!);
     return r.ok ? Object.fromEntries(r.usuarios) : r.motivo;
   };
-  return { estado, rodar, lidas, usuarios };
+  const motivos = () => {
+    const r = lerMotivosDaVolta(estado.abas["Remessas_Motivos"]!);
+    return r.ok ? Object.fromEntries(r.motivos) : r.motivo;
+  };
+  return { estado, rodar, lidas, usuarios, motivos };
 }
 
 describe("remessas finalizadas", () => {
@@ -106,6 +111,14 @@ describe("remessas finalizadas", () => {
     a.rodar(10);
     expect(a.usuarios()).toEqual({});
     expect(lerCarimbo(a.estado.abas["Remessas_Usuarios"]!.slice(0, 1))).toBe("04/12/2026 às 10:10");
+  });
+
+  it("grava o motivo de qualquer etiqueta dentro de 'Motivo', sem lista fixa no script", () => {
+    const a = ambiente();
+    a.estado.etiquetasDeMotivo = ["Motivo", "Motivo/TR Alterado", "Motivo/Regular", "Motivo/Criada depois", "Retorno/Leitura"];
+    a.estado.pessoas = { "Motivo/TR Alterado": ["x"], "Motivo/Regular": ["x", "y"], "Motivo/Criada depois": ["z"], "Retorno/Leitura": ["w"] };
+    a.rodar(0);
+    expect(a.motivos()).toEqual({ x: ["Regular", "TR Alterado"], y: ["Regular"], z: ["Criada depois"] });
   });
 
   it("etiqueta de pessoa renomeada avisa, mas não impede a lista de finalizadas", () => {
