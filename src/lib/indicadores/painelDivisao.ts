@@ -1,7 +1,9 @@
 import "server-only";
 import { getSheetsClient, lerAbaAutenticado } from "@/lib/sheets/googleAuth";
 import { lerCarimbo, type Atualizado } from "@/lib/domain/painel/atualizacao";
-import { lerFichas, lerFornecedoresDasFichas, type Ficha, type FornecedorDaFicha } from "@/lib/domain/painel/fichas";
+import {
+  lerFichas, lerFornecedoresDasFichas, type Ficha, type FornecedorDaFicha, lerCotacoes, type Cotacao,
+} from "@/lib/domain/painel/fichas";
 import { juntarLicitacoes, type DadosLicitacoes } from "@/lib/domain/painel/licitacoes";
 import { juntarMotivos, type DadosMotivos } from "@/lib/domain/painel/motivos";
 import { juntarPedidos, type DadosPedidos } from "@/lib/domain/painel/pedidos";
@@ -111,6 +113,15 @@ export const carregarFichas = fonte<{ fichas: Ficha[] } & Atualizado>("à aba �
   const r = lerFichas(linhas);
   return r.ok ? { ...r, atualizadoEm: lerCarimbo(linhas.slice(0, 1)) } : r;
 });
+
+export const carregarCotacoesDasFichas = fonte<{ cotacoes: Cotacao[] } & Atualizado>(
+  "à aba “Fichas_Cotacoes”",
+  async (id) => {
+    const linhas = await lerAbaAutenticado(id, "Fichas_Cotacoes");
+    const r = lerCotacoes(linhas);
+    return r.ok ? { ...r, atualizadoEm: lerCarimbo(linhas.slice(0, 1)) } : r;
+  },
+);
 
 export const carregarFornecedoresDasFichas = fonte<{ fornecedores: FornecedorDaFicha[] } & Atualizado>(
   "à aba “Fichas_Fornecedores”",

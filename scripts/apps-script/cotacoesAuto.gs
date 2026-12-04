@@ -1055,6 +1055,12 @@ function caCarregarEConsolidar_(planilha, hoje, semGravar) {
   return r;
 }
 
+/** Data E HORA de quem decidiu o desfecho (a coluna mostra só o dia; a Ficha do Processo lê a hora). */
+function caQuandoDoDesfecho_(p) {
+  if (!p.dataDesfecho) return "";
+  return (p.rank > 0 ? p.dataResposta : p.dataDevolucao) || caDataDoDia_(p.dataDesfecho);
+}
+
 function caEscreverDerivadas_(planilha, r, indices) {
   var pct = function (parte, todo) { return todo > 0 ? parte / todo : 0; };
   var cadastro = function (email) { return indices.porEmail[email] || { id: "", nome: "" }; };
@@ -1062,7 +1068,7 @@ function caEscreverDerivadas_(planilha, r, indices) {
   var consultas = r.pares.map(function (p) {
     var c = cadastro(p.email);
     return [p.processoEscrito, p.objeto, caIdNumerico_(c.id), c.nome, p.email, "E-mail", p.data, caDataDoDia_(p.prazo), caRespondeu_(p.desfecho),
-      CA_STATUS_RESPOSTA[p.desfecho], p.desfecho, p.detalhe, p.origem, caDataDoDia_(p.dataDesfecho), p.dias, caScore_(p.desfecho), p.mes,
+      CA_STATUS_RESPOSTA[p.desfecho], p.desfecho, p.detalhe, p.origem, caQuandoDoDesfecho_(p), p.dias, caScore_(p.desfecho), p.mes,
       r.linkDoEnvio[p.envioId] || ""];
   });
   caEscrever_(planilha, CA_ABA_CONSULTAS, CA_COL_CONSULTAS, consultas, { 1: "@", 2: "@", 7: CA_FMT_HORA, 8: CA_FMT_DIA, 14: CA_FMT_DIA, 17: "@" });

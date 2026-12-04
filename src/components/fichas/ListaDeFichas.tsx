@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Atualizado, Tabela } from "@/components/painel/pecas";
-import { orcamentosRecebidos, prazosEmAndamento, responderam, type Ficha } from "@/lib/domain/painel/fichas";
+import { prazosEmAndamento, type Ficha } from "@/lib/domain/painel/fichas";
 import { Busca, linkDaFicha, Secao, SeloDoPrazo } from "./pecas";
 
 const LIMITE = 100;
@@ -19,7 +19,7 @@ export function ListaDeFichas({ todas, encontradas, texto, hoje, atualizado }: {
       {!texto && (
         <Secao
           titulo="Prazos para os fornecedores responderem"
-          explica="Pedidos enviados desde 01/12/2026: prazos abertos e vencidos há até 30 dias com menos de 3 orçamentos."
+          explica="Pedidos desde 01/12/2026: abertos ou vencidos há até 30 dias sem 3 orçamentos. Conta só a cotação do prazo."
         >
           {prazos.length === 0 ? (
             <p className="py-4 text-center text-sm text-muted-foreground">Nenhum prazo pedindo atenção.</p>
@@ -36,16 +36,16 @@ export function ListaDeFichas({ todas, encontradas, texto, hoje, atualizado }: {
       )}
       <Secao
         titulo={texto ? `Processos encontrados para “${texto}”` : "Processos com movimento mais recente"}
-        explica={`${encontradas.length} de ${todas.length} processos${encontradas.length > LIMITE ? `; mostrando ${LIMITE}` : ""}.`}
+        explica={`Números da cotação atual de cada processo. ${encontradas.length} de ${todas.length} processos${encontradas.length > LIMITE ? `; mostrando ${LIMITE}` : ""}.`}
       >
         {encontradas.length === 0 ? (
           <p className="py-4 text-center text-sm text-muted-foreground">Nenhum processo encontrado.</p>
         ) : (
           <Tabela
-            colunas={["Processo", "Objeto", "Passagens", "Devoluções", "Consultados", "Responderam", "Orçamentos", "Última passagem", "Último pedido"]}
+            colunas={["Processo", "Objeto", "Passagens", "Cotações", "Cotação atual", "Pedido", "Consultados", "Orçamentos", "A conferir"]}
             linhas={encontradas.slice(0, LIMITE).map((f) => [
-              <Abrir key="p" processo={f.processo} />, f.objeto || "—", f.passagens, f.devolucoes, f.consultados, responderam(f),
-              orcamentosRecebidos(f), f.ultimaPassagem || "—", f.ultimoPedido || "—",
+              <Abrir key="p" processo={f.processo} />, f.objeto || "—", f.passagens, f.cotacoes, f.situacaoAtual,
+              f.primeiroPedidoAtual || "—", f.consultados, f.orcamentos, f.aConferir,
             ])}
           />
         )}

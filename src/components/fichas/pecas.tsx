@@ -48,4 +48,9 @@ export function Secao({ titulo, explica, children }: { titulo: string; explica?:
   );
 }
 
-export const linkDaFicha = (processo: string) => `/fichas?processo=${encodeURIComponent(processo)}`;
+export function linkDaFicha(processo: string, cotacao?: number, situacao?: string | null): string {
+  const p = new URLSearchParams({ processo });
+  if (cotacao) p.set("cotacao", String(cotacao));
+  if (situacao) p.set("situacao", situacao);
+  return `/fichas?${p.toString()}`;
+}

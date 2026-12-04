@@ -1,7 +1,7 @@
 /**
- * Ficha do Processo: leitura das abas "Fichas_Base" e "Fichas_Fornecedores", escritas de hora em hora por
- * `scripts/apps-script/fichaProcesso.gs`. As regras de contagem vivem LÁ; aqui só se lê (pelo nome da coluna) e se
- * calcula o que depende do dia de hoje: a situação do prazo.
+ * Ficha do Processo: leitura das abas "Fichas_Base", "Fichas_Cotacoes" e "Fichas_Fornecedores", escritas de hora em
+ * hora por `scripts/apps-script/fichaProcesso.gs`. As regras de contagem vivem LÁ; aqui só se lê (pelo nome da coluna)
+ * e se calcula o que depende do dia de hoje: a situação do prazo.
  */
 import { diasUteisEntre, isoDeDataBr, isoDoDia, numeroDoDia } from "./periodo";
 
@@ -13,6 +13,33 @@ export const JANELA_VENCIDOS_DIAS = 30;
 const CONTAGENS = {
   passagens: "passagens",
   devolucoes: "devoluções",
+  cotacoes: "cotações",
+  consultados: "consultados na cotação atual",
+  orcamentos: "orçamentos na cotação atual",
+  aConferir: "a conferir na cotação atual",
+  orcamentosDoPrazo: "orçamentos do prazo",
+  aConferirDoPrazo: "a conferir do prazo",
+  mudancasDePrazo: "mudanças de prazo",
+} as const;
+
+const TEXTOS = {
+  processo: "processo",
+  objeto: "objeto",
+  primeiraPassagem: "primeira passagem",
+  ultimaPassagem: "última passagem",
+  tipo: "tipo na última passagem",
+  situacaoAtual: "situação atual",
+  entradasAtuais: "entradas da cotação atual",
+  primeiroPedidoAtual: "primeiro pedido da cotação atual",
+  ultimoPedido: "último pedido",
+  motivosAntigos: "motivos de recusa até 2025 (e-mails)",
+  responderAte: "responder até",
+  historicoDoPrazo: "histórico do prazo",
+} as const;
+
+const CONTAGENS_DA_COTACAO = {
+  numero: "cotação",
+  quantidadeDeEntradas: "quantidade de entradas",
   consultados: "consultados",
   confirmados: "orçamentos confirmados",
   semPedido: "orçamentos sem pedido registrado",
@@ -25,33 +52,34 @@ const CONTAGENS = {
   aguardando: "aguardando prazo",
   semResposta: "sem resposta",
   naoChegou: "e-mail não chegou",
-  mudancasDePrazo: "mudanças de prazo",
+  disparosSemDetalhe: "disparos sem detalhe por fornecedor",
 } as const;
 
-const TEXTOS = {
+const TEXTOS_DA_COTACAO = {
   processo: "processo",
-  objeto: "objeto",
-  primeiraPassagem: "primeira passagem",
-  ultimaPassagem: "última passagem",
-  datasDasPassagens: "datas das passagens",
-  tipo: "tipo na última passagem",
+  situacao: "situação",
+  entradas: "entradas",
   primeiroPedido: "primeiro pedido",
   ultimoPedido: "último pedido",
-  motivosRecentes: "motivos de recusa desde 2026 (fornecedores)",
-  motivosAntigos: "motivos de recusa até 2025 (e-mails)",
-  responderAte: "responder até",
-  historicoDoPrazo: "histórico do prazo",
+  disparos: "disparos (destinatários)",
+  primeiroOrcamento: "primeiro orçamento",
+  ultimoRetorno: "último retorno",
+  motivos: "motivos de recusa",
 } as const;
 
-export type Ficha = { [K in keyof typeof CONTAGENS]: number } & { [K in keyof typeof TEXTOS]: string };
+type Linha<N, T> = { [K in keyof N]: number } & { [K in keyof T]: string };
+export type Ficha = Linha<typeof CONTAGENS, typeof TEXTOS>;
+/** Uma rodada do processo: as entradas na Divisão, os pedidos que saíram depois e o que voltou deles. */
+export type Cotacao = Linha<typeof CONTAGENS_DA_COTACAO, typeof TEXTOS_DA_COTACAO>;
 
 export interface FornecedorDaFicha {
   processo: string;
+  cotacao: number;
   fornecedor: string;
   nome: string;
   situacao: string;
   motivo: string;
-  primeiroPedido: string;
+  pedido: string;
   resposta: string;
   pedidos: number;
   link: string;
@@ -73,33 +101,47 @@ function colunas<K extends string>(linhas: string[][], aba: string, nomes: Recor
 
 const numero = (v: string) => Number(v.replace(/\./g, "")) || 0;
 
-export function lerFichas(linhas: string[][]): Leitura<{ fichas: Ficha[] }> {
-  const r = colunas(linhas, "Fichas_Base", { ...TEXTOS, ...CONTAGENS });
+/** Lê uma aba com colunas de texto e de contagem; linhas sem processo (sobras) são ignoradas. */
+function lerAba<N extends Record<string, string>, T extends Record<string, string>>(
+  linhas: string[][], aba: string, contagens: N, textos: T,
+): Leitura<{ itens: Linha<N, T>[] }> {
+  const r = colunas<string>(linhas, aba, { ...textos, ...contagens });
   if (!r.ok) return r;
-  const fichas = r.linhas.filter((l) => l.processo !== "").map((l) => {
-    const contagens = Object.fromEntries(Object.keys(CONTAGENS).map((k) => [k, numero(l[k as keyof typeof CONTAGENS])]));
-    return { ...l, ...contagens } as unknown as Ficha;
+  const itens = r.linhas.filter((l) => l.processo !== "").map((l) => {
+    const numeros = Object.fromEntries(Object.keys(contagens).map((k) => [k, numero(l[k] ?? "")]));
+    return { ...l, ...numeros } as unknown as Linha<N, T>;
   });
-  if (fichas.length === 0) return { ok: false, motivo: "A aba “Fichas_Base” está vazia. Rode a ficha na planilha." };
-  return { ok: true, fichas };
+  if (itens.length === 0) return { ok: false, motivo: `A aba “${aba}” está vazia. Rode a ficha na planilha.` };
+  return { ok: true, itens };
+}
+
+export function lerFichas(linhas: string[][]): Leitura<{ fichas: Ficha[] }> {
+  const r = lerAba(linhas, "Fichas_Base", CONTAGENS, TEXTOS);
+  return r.ok ? { ok: true, fichas: r.itens } : r;
+}
+
+export function lerCotacoes(linhas: string[][]): Leitura<{ cotacoes: Cotacao[] }> {
+  const r = lerAba(linhas, "Fichas_Cotacoes", CONTAGENS_DA_COTACAO, TEXTOS_DA_COTACAO);
+  return r.ok ? { ok: true, cotacoes: r.itens } : r;
 }
 
 export function lerFornecedoresDasFichas(linhas: string[][]): Leitura<{ fornecedores: FornecedorDaFicha[] }> {
   const r = colunas(linhas, "Fichas_Fornecedores", {
-    processo: "processo", fornecedor: "fornecedor", nome: "nome", situacao: "situação", motivo: "motivo",
-    primeiroPedido: "primeiro pedido", resposta: "resposta ou entrega", pedidos: "e-mails de pedido", link: "link",
+    processo: "processo", cotacao: "cotação", fornecedor: "fornecedor", nome: "nome", situacao: "situação", motivo: "motivo",
+    pedido: "pedido", resposta: "resposta ou entrega", pedidos: "e-mails de pedido", link: "link",
   });
   if (!r.ok) return r;
   return {
     ok: true,
-    fornecedores: r.linhas.filter((l) => l.processo !== "").map((l) => ({ ...l, pedidos: numero(l.pedidos) })),
+    fornecedores: r.linhas.filter((l) => l.processo !== "")
+      .map((l) => ({ ...l, cotacao: numero(l.cotacao), pedidos: numero(l.pedidos) })),
   };
 }
 
 /** Orçamento com documento na caixa, de quem foi consultado ou não. */
-export const orcamentosRecebidos = (f: Ficha) => f.confirmados + f.semPedido;
+export const orcamentosRecebidos = (c: Cotacao) => c.confirmados + c.semPedido;
 
-export const responderam = (f: Ficha) => f.confirmados + f.aConferir + f.doHistorico + f.recusas + f.duvidas;
+export const responderam = (c: Cotacao) => c.confirmados + c.aConferir + c.doHistorico + c.recusas + c.duvidas;
 
 export type SituacaoDoPrazo = "no_prazo" | "vence_logo" | "vencido";
 
@@ -139,10 +181,10 @@ export function prazoDaFicha(f: Ficha, hoje: string): PrazoEmAndamento | null {
   const prazo = isoDeDataBr(f.responderAte);
   if (!prazo) return null;
   const situacao = situacaoDoPrazo(prazo, hoje);
-  const orcamentos = orcamentosRecebidos(f);
+  const orcamentos = f.orcamentosDoPrazo;
   return {
     processo: f.processo, objeto: f.objeto, prazo, situacao, fimDeSemana: caiNoFimDeSemana(prazo), orcamentos,
-    aConferir: f.aConferir, mudancas: f.mudancasDePrazo, acao: acaoDoPrazo(situacao, orcamentos),
+    aConferir: f.aConferirDoPrazo, mudancas: f.mudancasDePrazo, acao: acaoDoPrazo(situacao, orcamentos),
   };
 }
 

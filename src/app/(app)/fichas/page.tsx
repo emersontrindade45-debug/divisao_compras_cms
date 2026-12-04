@@ -5,9 +5,9 @@ import { Indisponivel } from "@/components/painel/pecas";
 import { requireAuth } from "@/lib/auth/rbac";
 import { buscarFichas, chaveDigitada } from "@/lib/domain/painel/fichas";
 import { hojeEmSp } from "@/lib/domain/painel/periodo";
-import { carregarFichas, carregarFornecedoresDasFichas } from "@/lib/indicadores/painelDivisao";
+import { carregarCotacoesDasFichas, carregarFichas, carregarFornecedoresDasFichas } from "@/lib/indicadores/painelDivisao";
 
-type Parametros = { q?: string; processo?: string; situacao?: string };
+type Parametros = { q?: string; processo?: string; cotacao?: string; situacao?: string };
 
 export default async function FichasPage({ searchParams }: { searchParams: Promise<Parametros> }) {
   await requireAuth();
@@ -30,7 +30,9 @@ export default async function FichasPage({ searchParams }: { searchParams: Promi
       {ficha ? (
         <DetalheDaFicha
           ficha={ficha}
+          cotacoes={await carregarCotacoesDasFichas()}
           fornecedores={await carregarFornecedoresDasFichas()}
+          cotacaoPedida={Number(p.cotacao) || null}
           situacao={p.situacao ?? null}
           hoje={hoje}
           atualizado={fichas.atualizadoEm}

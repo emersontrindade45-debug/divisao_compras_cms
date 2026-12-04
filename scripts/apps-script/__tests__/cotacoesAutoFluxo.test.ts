@@ -163,6 +163,13 @@ describe("cotacoesSincronizar — registro", () => {
     expect([cafe[8], cafe[9]]).toEqual(["Aguardando", "Aguardando"]); // enviado 09/12, prazo padrão 16/12
   });
 
+  it("Consultas guarda a HORA de quem decidiu o desfecho, não só o dia", () => {
+    projeto.cotacoesSincronizar();
+    const linha = metricas().aba("Consultas").celulas.find((l) => l[4] === "vendas@alfa.com.br")!;
+    const resposta = metricas().aba("Base_Respostas").celulas.find((l) => l[7] === "vendas@alfa.com.br")!;
+    expect((linha[13] as unknown as Date).getTime()).toBe(new Date(resposta[3] as unknown as string).getTime());
+  });
+
   it("o flow (aba Flow) decide só onde a regra não achou sinal — e precisa de recálculo, não de reler o Gmail", () => {
     projeto.cotacoesSincronizar();
     metricas().aba("Flow").celulas.push(["03/12/2026", "zeta@zeta.com.br", "RE: ...", "TIPO_NEGATIVA MOTIVO_REGIAO", "m7"]);
