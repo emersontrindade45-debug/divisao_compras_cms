@@ -96,12 +96,12 @@ describe("remessas finalizadas", () => {
     expect(a.lidas()).toEqual({ a: "", b: "" });
   });
 
-  it("grava com quem está cada remessa desde 01/12; 'Analistas' cede ao nome; quem perde a etiqueta sai", () => {
+  it("grava com quem está cada remessa desde 16/11; 'Analistas' cede ao nome; quem perde a etiqueta sai", () => {
     const a = ambiente();
     a.estado.pessoas = { "3. Emerson": ["x"], "Mari": ["y"], "1. Analistas": ["y", "z"], "0. Helia": ["x"], "4. Pedro": ["w"] };
     a.rodar(0);
     expect(a.usuarios()).toEqual({ x: ["Hélia", "Emerson"], y: ["Mari"], z: ["Analistas"], w: ["Pedro"] });
-    expect(new Set(a.estado.consultas)).toEqual(new Set([`after:${Date.parse("2026-12-01T00:00:00-03:00") / 1000}`]));
+    expect(new Set(a.estado.consultas)).toEqual(new Set([`after:${Date.parse("2026-11-16T00:00:00-03:00") / 1000}`]));
     a.estado.pessoas = {};
     a.rodar(10);
     expect(a.usuarios()).toEqual({});

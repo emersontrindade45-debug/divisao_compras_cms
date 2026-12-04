@@ -1,9 +1,9 @@
 /**
  * Com quem está cada remessa: as etiquetas das pessoas, postas à mão na remessa que chega (aba "Remessas_Usuarios",
- * gravada por `scripts/apps-script/remessasFinalizadas.gs`). Vale para remessas chegadas desde 01/12/2026.
+ * gravada por `scripts/apps-script/remessasFinalizadas.gs`). Vale para remessas chegadas desde 16/11/2026.
  */
 
-export const INICIO_USUARIOS = "2026-12-01";
+export const INICIO_USUARIOS = "2026-11-16";
 /** Analistas fazem ETP, TR e Edital; com os demais, o processo está em cotação. */
 const ANALISTAS = ["Mari", "Lisandro", "Analistas"];
 export const EQUIPE_DE_COTACAO = ["Hélia", "Douglas", "Emerson", "Pedro"];
