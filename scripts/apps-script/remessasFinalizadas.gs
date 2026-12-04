@@ -6,6 +6,9 @@
  * posta: "Finalizada vista em" é a primeira rodada que a encontrou (precisão de RF_MINUTOS). Fica em branco para o que
  * já estava etiquetado na instalação e para o que apareceu depois de o script ficar parado.
  *
+ * Na mesma rodada grava a aba "Remessas_Usuarios": com quem está cada remessa chegada desde 01/12/2026, pelas
+ * etiquetas das pessoas.
+ *
  * INSTALAÇÃO (projeto "1. Classificação Emails", logado como compras@, serviço "Gmail API" ligado): colar este arquivo e
  * rodar `finalizadasInstalar` uma vez. SÓ LEITURA do Gmail.
  */
@@ -17,6 +20,14 @@ var RF_PROP_ULTIMA = "FINALIZADAS_ULTIMA_RODADA";
 var RF_MINUTOS = 10;
 var RF_FOLGA_MIN = 60; // parado há mais que isto: a hora da primeira vista já não diz quando a etiqueta foi posta
 var RF_FUSO = "America/Sao_Paulo";
+var RF_ABA_USUARIOS = "Remessas_Usuarios";
+var RF_COL_USUARIOS = ["ID do E-mail", "Usuários"];
+var RF_USUARIOS_DESDE = 1796094000; // 01/12/2026 00:00 em São Paulo, em segundos
+// [nome na plataforma, etiqueta no Gmail]. "1. Analistas" só aparece quando não há o nome de quem analisa.
+var RF_USUARIOS = [
+  ["Hélia", "0. Helia"], ["Douglas", "2. Douglas"], ["Emerson", "3. Emerson"], ["Pedro", "4. Pedro"],
+  ["Mari", "Mari"], ["Lisandro", "Lisandro"], ["Analistas", "1. Analistas"],
+];
 
 /**
  * ids: e-mails que têm as duas etiquetas agora. anteriores: {id: vista em} da rodada passada, ou null na primeira.
@@ -32,17 +43,19 @@ function rfLinhas_(ids, anteriores, vistaEm) {
   });
 }
 
-function rfIdsDasEtiquetas_() {
+function rfIdsDasEtiquetas_(nomes) {
   var todas = Gmail.Users.Labels.list("me").labels || [];
-  return RF_ETIQUETAS.map(function (nome) {
+  return nomes.map(function (nome) {
     var achada = todas.filter(function (e) { return e.name.toLowerCase() === nome.toLowerCase(); })[0];
     if (!achada) throw new Error("Etiqueta \"" + nome + "\" não encontrada no Gmail.");
     return achada.id;
   });
 }
 
-function rfRemessasFinalizadas_() {
-  var opcoes = { labelIds: rfIdsDasEtiquetas_(), maxResults: 500 }, ids = [], pagina = null;
+/** Ids dos e-mails que têm TODAS as etiquetas; `consulta` é a busca do Gmail, opcional. */
+function rfEmailsCom_(etiquetas, consulta) {
+  var opcoes = { labelIds: etiquetas, maxResults: 500 }, ids = [], pagina = null;
+  if (consulta) opcoes.q = consulta;
   do {
     if (pagina) opcoes.pageToken = pagina;
     var r = Gmail.Users.Messages.list("me", opcoes);
@@ -50,6 +63,31 @@ function rfRemessasFinalizadas_() {
     pagina = r.nextPageToken;
   } while (pagina);
   return ids;
+}
+
+/** Linhas [id do e-mail, "Nome; Nome"] das remessas desde 01/12/2026 que têm etiqueta de pessoa. */
+function rfUsuariosLinhas_() {
+  var ids = rfIdsDasEtiquetas_([RF_ETIQUETAS[0]].concat(RF_USUARIOS.map(function (u) { return u[1]; })));
+  var nomes = {};
+  RF_USUARIOS.forEach(function (u, i) {
+    rfEmailsCom_([ids[0], ids[i + 1]], "after:" + RF_USUARIOS_DESDE).forEach(function (id) {
+      if (!nomes[id]) nomes[id] = [];
+      if (u[0] === "Analistas" && (nomes[id].indexOf("Mari") !== -1 || nomes[id].indexOf("Lisandro") !== -1)) return;
+      nomes[id].push(u[0]);
+    });
+  });
+  return Object.keys(nomes).map(function (id) { return [id, nomes[id].join("; ")]; });
+}
+
+/** Grava por cima e só depois limpa a sobra: a plataforma nunca lê a aba vazia. */
+function rfGravar_(planilha, nome, colunas, linhas, carimbo) {
+  var aba = planilha.getSheetByName(nome) || planilha.insertSheet(nome);
+  var n = linhas.length, antes = Math.max(0, aba.getLastRow() - 1);
+  if (aba.getMaxRows() < n + 1) aba.insertRowsAfter(aba.getMaxRows(), n + 1 - aba.getMaxRows());
+  if (n) aba.getRange(2, 1, n, 2).setNumberFormat("@").setValues(linhas);
+  if (antes > n) aba.getRange(n + 2, 1, antes - n, 2).clearContent();
+  aba.getRange(1, 1, 1, 3).setValues([colunas.concat("atualizado em " + carimbo)]).setFontWeight("bold");
+  aba.setFrozenRows(1);
 }
 
 function finalizadasSincronizar() {
@@ -68,17 +106,14 @@ function finalizadasSincronizar() {
     var ultima = Number(props.getProperty(RF_PROP_ULTIMA)) || 0;
     var carimbo = Utilities.formatDate(agora, RF_FUSO, "dd/MM/yyyy HH:mm");
     var emDia = agora.getTime() - ultima <= RF_FOLGA_MIN * 60000;
-    var linhas = rfLinhas_(rfRemessasFinalizadas_(), anteriores, emDia ? carimbo : "");
-    if (!aba) aba = planilha.insertSheet(RF_ABA);
-    var n = linhas.length, antes = Math.max(0, aba.getLastRow() - 1);
-    if (aba.getMaxRows() < n + 1) aba.insertRowsAfter(aba.getMaxRows(), n + 1 - aba.getMaxRows());
-    // Grava por cima e só depois limpa a sobra: a plataforma nunca lê a aba vazia.
-    if (n) aba.getRange(2, 1, n, 2).setNumberFormat("@").setValues(linhas);
-    if (antes > n) aba.getRange(n + 2, 1, antes - n, 2).clearContent();
-    aba.getRange(1, 1, 1, 3).setValues([RF_COL.concat("atualizado em " + carimbo)]).setFontWeight("bold");
-    aba.setFrozenRows(1);
+    var finalizadas = rfEmailsCom_(rfIdsDasEtiquetas_(RF_ETIQUETAS));
+    var linhas = rfLinhas_(finalizadas, anteriores, emDia ? carimbo : "");
+    rfGravar_(planilha, RF_ABA, RF_COL, linhas, carimbo);
     props.setProperty(RF_PROP_ULTIMA, String(agora.getTime()));
-    Logger.log("Remessas finalizadas: " + n);
+    // Depois das finalizadas: etiqueta de pessoa renomeada não pode parar a lista de quem está na Divisão.
+    var usuarios = rfUsuariosLinhas_();
+    rfGravar_(planilha, RF_ABA_USUARIOS, RF_COL_USUARIOS, usuarios, carimbo);
+    Logger.log("Remessas finalizadas: " + linhas.length + " | com usuário desde 01/12: " + usuarios.length);
   } finally {
     trava.releaseLock();
   }
