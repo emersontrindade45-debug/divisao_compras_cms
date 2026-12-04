@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { lerFinalizadas } from "../../../src/lib/domain/painel/naDivisao";
 import { lerMotivosDaVolta } from "../../../src/lib/domain/painel/motivosDaVolta";
 import { lerUsuarios } from "../../../src/lib/domain/painel/usuarios";
+import { lerDetalhesDosRetornos } from "../../../src/lib/domain/painel/detalhesDoRetorno";
 import { lerCarimbo } from "../../../src/lib/domain/painel/atualizacao";
 
 const PESSOAS = ["0. Helia", "1. Analistas", "2. Douglas", "3. Emerson", "4. Pedro", "Mari", "Lisandro"];
@@ -31,10 +32,12 @@ function ambiente() {
         clearContent: () => { for (let i = 0; i < n; i++) delete celulas()[l - 1 + i]; estado.abas[nome] = celulas().filter(Boolean); return r; },
         setNumberFormat: () => r,
         setFontWeight: () => r,
+        setWrap: () => r,
       };
       return r;
     };
-    return { getLastRow: () => celulas().length, getMaxRows: () => 1000, insertRowsAfter: () => undefined, setFrozenRows: () => undefined, getRange: faixa };
+    const tudo = () => ({ getDisplayValues: () => celulas().map((l) => [...l]) });
+    return { getName: () => nome, getDataRange: tudo, setColumnWidth: () => undefined, getLastRow: () => celulas().length, getMaxRows: () => 1000, insertRowsAfter: () => undefined, setFrozenRows: () => undefined, getRange: faixa };
   };
   class Agora extends Date { constructor() { super(estado.agora); } }
   const contexto = vm.createContext({
@@ -44,7 +47,7 @@ function ambiente() {
     Logger: { log: () => undefined },
     LockService: { getUserLock: () => ({ tryLock: () => true, releaseLock: () => undefined }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: (k: string) => props[k] ?? null, setProperty: (k: string, v: string) => { props[k] = v; } }) },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: (n: string) => (estado.abas[n] ? abaDe(n) : null), insertSheet: criar }) },
+    SpreadsheetApp: { openById: () => ({ getSheetByName: (n: string) => (estado.abas[n] ? abaDe(n) : null), getSheets: () => Object.keys(estado.abas).map(abaDe), insertSheet: criar }) },
     Utilities: { formatDate: (d: Date) => new Intl.DateTimeFormat("pt-BR", { timeZone: "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(d).replace(",", "") },
     Gmail: { Users: {
       Labels: { list: () => ({ labels: ["REMESSAS", "5. Finalizados", ...PESSOAS, ...estado.etiquetasDeMotivo].filter((n) => n !== estado.semEtiqueta).map((n) => ({ id: n, name: n })) }) },
@@ -126,5 +129,45 @@ describe("remessas finalizadas", () => {
     a.estado.semEtiqueta = "Mari";
     expect(() => a.rodar(0)).toThrow(/Mari/);
     expect(a.lidas()).toEqual({ a: "", b: "" });
+  });
+
+  it("detalhamento: linha nova no fim, texto manual intocado, motivo acompanha a etiqueta", () => {
+    const a = ambiente();
+    a.estado.abas["Remessas 2026"] = [
+      ["ID Remessa", "Data", "Horário", "Mês", "Processo Encaminhado", "ID do E-mail"],
+      ["1", "04/12/2026", "09:15", "Dezembro", "Compra de Bens Nº 5/2026", "x"],
+    ];
+    a.estado.etiquetasDeMotivo = ["Motivo/TR Alterado", "Motivo/Regular"];
+    a.estado.pessoas = { "Motivo/TR Alterado": ["x"] };
+    a.rodar(0);
+    const aba = () => a.estado.abas["Retornos_Detalhe"]!;
+    expect(Array.from(aba()[1]!, (c) => c ?? "")).toEqual(["04/12/2026 09:15", "Compra de Bens Nº 5/2026", "TR Alterado", "", "", "x"]);
+    aba()[1]![3] = "Mudou a quantidade";
+    aba()[1]![4] = "Douglas";
+    // "y" ainda não chegou na aba de remessas: entra já, e o resto é completado depois
+    a.estado.pessoas = { "Motivo/Regular": ["x", "y"] };
+    a.rodar(10);
+    expect(aba()[1]).toEqual(["04/12/2026 09:15", "Compra de Bens Nº 5/2026", "Regular", "Mudou a quantidade", "Douglas", "x"]);
+    expect(aba()[2]![5]).toBe("y");
+    a.estado.abas["Remessas 2026"]!.push(["2", "04/12/2026", "10:00", "Dezembro", "Serviço Nº 7/2026", "y"]);
+    a.estado.pessoas = {};
+    a.rodar(10);
+    expect(aba()).toHaveLength(3);
+    expect(aba()[1]!.slice(2, 5)).toEqual(["", "Mudou a quantidade", "Douglas"]);
+    expect(aba()[2]!.slice(0, 2)).toEqual(["04/12/2026 10:00", "Serviço Nº 7/2026"]);
+    const r = lerDetalhesDosRetornos(aba());
+    expect(r.ok && Object.fromEntries(r.detalhes)).toEqual({ x: { detalhe: "Mudou a quantidade", quem: "Douglas" } });
+    expect(lerCarimbo(aba().slice(0, 1))).toBe("04/12/2026 às 10:20");
+  });
+
+  it("detalhamento: coluna inserida no meio interrompe sem gravar", () => {
+    const a = ambiente();
+    a.rodar(0);
+    a.estado.abas["Retornos_Detalhe"]![0]!.splice(3, 0, "Nova");
+    const antes = JSON.stringify(a.estado.abas["Retornos_Detalhe"]);
+    a.estado.etiquetasDeMotivo = ["Motivo/Regular"];
+    a.estado.pessoas = { "Motivo/Regular": ["x"] };
+    expect(() => a.rodar(10)).toThrow(/Nada foi alterado/);
+    expect(JSON.stringify(a.estado.abas["Retornos_Detalhe"])).toBe(antes);
   });
 });
