@@ -48,6 +48,7 @@ export function SelecaoFornecedoresForm({ processos }: SelecaoFornecedoresFormPr
   const [ocultadosPorSicaf, setOcultadosPorSicaf] = useState<number | null>(null);
   // E-mails que já voltaram numa cotação anterior ficam de fora; o analista pode reincluí-los.
   const [mostrarInvalidos, setMostrarInvalidos] = useState(false);
+  const [incluirJaAdicionados, setIncluirJaAdicionados] = useState(false);
   const [ocultadosInvalidos, setOcultadosInvalidos] = useState(0);
   // Filtros do recorte da busca. Vazio = todas as regiões (comportamento anterior à expansão do
   // Sudeste); `somenteSicaf` é opt-in porque só ~3% das empresas com e-mail estão no SICAF.
@@ -86,7 +87,7 @@ export function SelecaoFornecedoresForm({ processos }: SelecaoFornecedoresFormPr
         processo.objeto,
         processo.numero,
         cnaesAprovados,
-        { regioes: [...regioesSelecionadas], somenteSicaf, mostrarInvalidos },
+        { regioes: [...regioesSelecionadas], somenteSicaf, mostrarInvalidos, incluirJaAdicionados },
       );
       setCandidatos(r.candidatos);
       setTotalCandidatos(r.totalEncontrado);
@@ -255,6 +256,17 @@ export function SelecaoFornecedoresForm({ processos }: SelecaoFornecedoresFormPr
                 (endereço inexistente numa cotação anterior — enviar de novo costuma voltar de novo)
               </span>
             </label>
+
+            <label className="flex items-center gap-1.5 text-sm">
+              <input
+                type="checkbox"
+                className="size-4"
+                checked={incluirJaAdicionados}
+                onChange={(e) => setIncluirJaAdicionados(e.target.checked)}
+              />
+              Incluir empresas já adicionadas neste processo
+              <span className="text-xs text-muted-foreground">(para reenviar a cotação)</span>
+            </label>
           </CardContent>
         </Card>
       )}
@@ -278,6 +290,21 @@ export function SelecaoFornecedoresForm({ processos }: SelecaoFornecedoresFormPr
               <Badge variant="secondary" className="tabular-nums">
                 {candidatosSelecionados.size} de {candidatos.length}
               </Badge>
+              {candidatos.some((c) => c.jaAdicionado) && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setCandidatosSelecionados(
+                      new Set(candidatos.filter((c) => c.jaAdicionado).map((c) => c.id)),
+                    );
+                    setAncoraCandidatos(null);
+                  }}
+                >
+                  Selecionar já adicionadas ({candidatos.filter((c) => c.jaAdicionado).length})
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -305,8 +332,8 @@ export function SelecaoFornecedoresForm({ processos }: SelecaoFornecedoresFormPr
               {totalCandidatos > candidatos.length
                 ? `${totalCandidatos.toLocaleString("pt-BR")} empresas casaram com o objeto; mostrando as ${candidatos.length} mais relevantes (Baixada Santista primeiro).`
                 : `${candidatos.length} empresa(s), Baixada Santista primeiro.`}{" "}
-              Empresas já adicionadas neste processo não aparecem de novo — clique outra vez para
-              buscar as próximas.
+              Empresas já adicionadas neste processo só aparecem com a opção &quot;Incluir empresas
+              já adicionadas&quot; marcada.
             </p>
             {locaisCandidatos < candidatos.length && (
               <p className="mb-3 text-sm">
@@ -402,6 +429,7 @@ export function SelecaoFornecedoresForm({ processos }: SelecaoFornecedoresFormPr
                           )}
                         </p>
                         <p className="text-xs text-muted-foreground tabular-nums">{c.cnpj}</p>
+                        {c.jaAdicionado && <Badge variant="secondary">já adicionada</Badge>}
                       </TableCell>
                       <TableCell className="whitespace-normal text-sm">
                         {c.municipio}/{c.estado}

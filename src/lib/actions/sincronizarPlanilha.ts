@@ -7,6 +7,7 @@ import { registrarAuditoria } from "@/lib/auth/audit";
 import { registrarMarcosProcesso } from "@/lib/indicadores/marcos";
 import { validarDataAberturaInformada } from "@/lib/domain/indicadores/dataAbertura";
 import { planejarItens } from "@/lib/domain/planilha/planejarItens";
+import { numeroDoAnterior, prefixoDosAnteriores } from "@/lib/domain/processoAnterior";
 import { carregarPlanilha, extrairObjetoDoTitulo } from "@/lib/sheets/googleSheets";
 import {
   parsePlanilha,
@@ -27,7 +28,12 @@ export interface SincronizacaoResultado {
 export interface ActionResult<T> {
   data?: T;
   error?: string;
+  /** O número já existe e o analista ainda não disse o que fazer. Nada foi gravado. */
+  jaExiste?: { numero: string; objeto: string };
 }
+
+/** `atualizar` o processo existente, ou guardá-lo e começar um `novo` com o mesmo número. */
+export type ModoSincronizacao = "atualizar" | "novo";
 
 /**
  * @param dataAberturaInformada data de abertura confirmada pelo analista
@@ -38,6 +44,7 @@ export interface ActionResult<T> {
 export async function sincronizarPlanilha(
   url: string,
   dataAberturaInformada?: string,
+  modo?: ModoSincronizacao,
 ): Promise<ActionResult<SincronizacaoResultado>> {
   const user = await requireAuth();
 
@@ -73,6 +80,14 @@ export async function sincronizarPlanilha(
     return { error: explicarAusenciaDeItens(carregada.rows) };
   }
 
+  const existente = await db.processo.findUnique({
+    where: { numero },
+    select: { id: true, numero: true, objeto: true },
+  });
+  if (existente && !modo) {
+    return { jaExiste: { numero, objeto: existente.objeto } };
+  }
+
   // Preferência: parte descritiva do título do arquivo do Google Sheets.
   // Fallback: primeiro material (comportamento anterior).
   const tituloDescritivo = extrairObjetoDoTitulo(carregada.titulo);
@@ -88,9 +103,15 @@ export async function sincronizarPlanilha(
   let itensPreservados = 0;
 
   try {
-    const processo = await db.processo.upsert({
+    const dadosDoUpsert = {
       where: { numero },
-      update: { objeto, quantidade: quantidadeTotal, planilhaOrigemUrl: url.trim() },
+      // Sem descrição no nome do arquivo, o objeto atual é mantido: o texto do primeiro item só
+      // serve para o cadastro, senão apagaria o nome corrigido à mão a cada sincronização.
+      update: {
+        ...(tituloDescritivo ? { objeto } : {}),
+        quantidade: quantidadeTotal,
+        planilhaOrigemUrl: url.trim(),
+      },
       create: {
         numero,
         objeto,
@@ -110,7 +131,33 @@ export async function sincronizarPlanilha(
         marcosIncertos: itens.some((it) => it.precos.length > 0),
         planilhaOrigemUrl: url.trim(),
       },
-    });
+    } satisfies Parameters<typeof db.processo.upsert>[0];
+
+    let processo;
+    if (existente && modo === "novo") {
+      const guardados = await db.processo.count({
+        where: { numero: { startsWith: prefixoDosAnteriores(numero) } },
+      });
+      const numeroAnterior = numeroDoAnterior(numero, guardados);
+      // Atômico (§9.14): o antigo só muda de número se o novo for criado, e o `numero` no `where`
+      // impede que dois cliques guardem o mesmo registro duas vezes.
+      processo = await db.$transaction(async (tx) => {
+        const { count } = await tx.processo.updateMany({
+          where: { id: existente.id, numero },
+          data: { numero: numeroAnterior },
+        });
+        if (count === 0) throw new Error("O processo mudou durante a operação. Tente de novo.");
+        return tx.processo.upsert(dadosDoUpsert);
+      });
+      await registrarAuditoria({
+        userId: user.id,
+        acao: "reiniciar_processo",
+        processoId: existente.id,
+        detalhes: { numero, numeroAnterior, novoProcessoId: processo.id },
+      });
+    } else {
+      processo = await db.processo.upsert(dadosDoUpsert);
+    }
 
     // Carrega os itens que já existem no banco para este processo.
     // A planilha é fonte de verdade para descrições, preços e ORDEM, mas os

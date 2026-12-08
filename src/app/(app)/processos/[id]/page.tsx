@@ -11,6 +11,7 @@ import {
 import { AssistenteToggle } from "@/components/assistente/AssistenteDock";
 import { ConformidadePanel } from "@/components/processos/ConformidadePanel";
 import { ExcluirProcessoDialog } from "@/components/processos/ExcluirProcessoDialog";
+import { RenomearProcessoDialog } from "@/components/processos/RenomearProcessoDialog";
 import { AlterarStatusDialog } from "@/components/processos/AlterarStatusDialog";
 import { FontesSimilaridadeList } from "@/components/processos/FontesSimilaridadeList";
 import { obterProcessoDetalhado } from "@/lib/actions/listar";
@@ -192,6 +193,9 @@ export default async function ProcessoDetalhePage({ params }: { params: Promise<
                 numero={processo.numero}
                 statusAtual={processoMapeado.status}
               />
+            )}
+            {podeConsolidar && (
+              <RenomearProcessoDialog processoId={processo.id} objeto={processo.objeto} />
             )}
             <ExcluirProcessoDialog processoId={processo.id} numero={processo.numero} />
             <VerificarRespostasButton processoId={processo.id} />
