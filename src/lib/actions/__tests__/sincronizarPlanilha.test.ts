@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   db: {
-    processo: { upsert: vi.fn() },
+    processo: { upsert: vi.fn(), findUnique: vi.fn(), count: vi.fn(), updateMany: vi.fn() },
+    $transaction: vi.fn(),
     item: { findMany: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn(), update: vi.fn(), create: vi.fn() },
     seriePreco: { deleteMany: vi.fn(), create: vi.fn() },
   },
@@ -45,6 +46,10 @@ describe("sincronizarPlanilha", () => {
       numero: "2433/2025",
       dataAbertura: new Date("2025-01-01"),
     });
+    mocks.db.processo.findUnique.mockResolvedValue(null);
+    mocks.db.processo.count.mockResolvedValue(0);
+    mocks.db.processo.updateMany.mockResolvedValue({ count: 1 });
+    mocks.db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) => fn(mocks.db));
     mocks.db.item.findMany.mockResolvedValue([]);
     mocks.db.item.create.mockImplementation(async ({ data }: { data: { descricao: string } }) => ({
       id: `item-${data.descricao.slice(0, 8)}`,
@@ -252,5 +257,61 @@ describe("sincronizarPlanilha — não perde o trabalho do analista (2026-11-17)
     expect(mocks.db.item.create.mock.calls[0]![0].data.ordem).toBe(1); // e-CPF, linha 1, item novo
     const atualizacao = mocks.db.item.update.mock.calls.find((c) => c[0].where.id === "cnpj")!;
     expect(atualizacao[0].data.ordem).toBe(2); // e-CNPJ passa de 7 para a posição dele: 2
+  });
+
+  describe("número que já existe", () => {
+    const URL_PLANILHA = "https://docs.google.com/spreadsheets/d/abc/edit";
+
+    beforeEach(() => {
+      mocks.carregarPlanilha.mockResolvedValue({
+        numeroProcesso: "2433/2025",
+        titulo: null,
+        rows: parseCsv(CSV_MEDIANA_VAZIA),
+        abaNome: "Modelo",
+      });
+      mocks.db.processo.findUnique.mockResolvedValue({
+        id: "antigo",
+        numero: "2433/2025",
+        objeto: "Certificados",
+      });
+    });
+
+    it("pergunta antes e não grava nada", async () => {
+      const res = await sincronizarPlanilha(URL_PLANILHA);
+
+      expect(res.jaExiste).toEqual({ numero: "2433/2025", objeto: "Certificados" });
+      expect(mocks.db.processo.upsert).not.toHaveBeenCalled();
+      expect(mocks.db.processo.updateMany).not.toHaveBeenCalled();
+      expect(mocks.db.item.create).not.toHaveBeenCalled();
+    });
+
+    it("ao atualizar, não renomeia o antigo nem sobrescreve o nome sem descrição no título", async () => {
+      await sincronizarPlanilha(URL_PLANILHA, undefined, "atualizar");
+
+      expect(mocks.db.processo.updateMany).not.toHaveBeenCalled();
+      expect(mocks.db.processo.upsert.mock.calls[0]![0].update).not.toHaveProperty("objeto");
+    });
+
+    it("ao começar do zero, guarda o antigo com sufixo antes de criar o novo", async () => {
+      mocks.db.processo.count.mockResolvedValue(1);
+
+      const res = await sincronizarPlanilha(URL_PLANILHA, undefined, "novo");
+
+      expect(res.error).toBeUndefined();
+      expect(mocks.db.processo.updateMany).toHaveBeenCalledWith({
+        where: { id: "antigo", numero: "2433/2025" },
+        data: { numero: "2433/2025 (anterior 2)" },
+      });
+      expect(mocks.db.processo.upsert).toHaveBeenCalledTimes(1);
+    });
+
+    it("não cria o novo se o antigo já mudou de número", async () => {
+      mocks.db.processo.updateMany.mockResolvedValue({ count: 0 });
+
+      const res = await sincronizarPlanilha(URL_PLANILHA, undefined, "novo");
+
+      expect(res.error).toMatch(/mudou durante a operação/);
+      expect(mocks.db.processo.upsert).not.toHaveBeenCalled();
+    });
   });
 });

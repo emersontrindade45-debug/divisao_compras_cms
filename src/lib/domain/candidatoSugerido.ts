@@ -22,6 +22,8 @@ export interface CandidatoSugerido {
   emailCompartilhado: boolean;
   /** true = habilitada a licitar no SICAF (compras.gov.br) — já participa de licitação federal. */
   sicafHabilitado: boolean;
+  /** true = já foi adicionada à planilha neste processo (só aparece com `incluirJaAdicionados`). */
+  jaAdicionado: boolean;
 }
 
 /**
@@ -49,6 +51,8 @@ export interface FiltrosBuscaCandidatos {
   /** true = inclui e-mails que já voltaram numa cotação anterior (devolução do servidor). Por
    *  padrão ficam de fora: enviar de novo para um endereço morto só gasta o envio (M30.d, Q54). */
   mostrarInvalidos?: boolean;
+  /** true = traz também as empresas já adicionadas neste processo, para reenviar a cotação. */
+  incluirJaAdicionados?: boolean;
 }
 
 /** Um CNAE proposto pela IA, com o volume de empresas por trás — o dado que permite ao analista

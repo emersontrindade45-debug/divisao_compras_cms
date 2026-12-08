@@ -143,7 +143,7 @@ export async function sugerirCandidatosParaObjeto(
 
   const comEmailBruto = encontrados
     .filter((c): c is typeof c & { email: string } => Boolean(c.email))
-    .filter((c) => !jaConsultados.has(mascararCnpj(c.cnpj)));
+    .filter((c) => filtros?.incluirJaAdicionados || !jaConsultados.has(mascararCnpj(c.cnpj)));
 
   // E-mails que já voltaram (M30.d, Q54): fora por padrão, para não gastar envio em endereço morto.
   const invalidos = filtros?.mostrarInvalidos ? new Set<string>() : await carregarEmailsInvalidos();
@@ -189,6 +189,7 @@ export async function sugerirCandidatosParaObjeto(
     cnaePrincipalDescricao: c.cnaePrincipalDescricao,
     emailCompartilhado: c.empresasComMesmoEmail > 0,
     sicafHabilitado: c.sicafHabilitado,
+    jaAdicionado: jaConsultados.has(mascararCnpj(c.cnpj)),
   }));
 
   await registrarAuditoria({

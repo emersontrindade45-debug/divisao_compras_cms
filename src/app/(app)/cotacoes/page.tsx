@@ -27,6 +27,7 @@ import { AlertasBanner } from "@/components/common/AlertasBanner";
 import { listarCotacoes } from "@/lib/actions/cotacoes";
 import { buscarAlertas } from "@/lib/actions/alertas";
 import { db } from "@/lib/db";
+import { ehProcessoAnterior } from "@/lib/domain/processoAnterior";
 import { requireAuth } from "@/lib/auth/rbac";
 import { PageHeader } from "@/components/common/PageHeader";
 
@@ -196,7 +197,9 @@ export default async function CotacoesPage({
         </TabsContent>
 
         <TabsContent value="nova">
-          <SelecaoFornecedoresForm processos={processosDb} />
+          <SelecaoFornecedoresForm
+            processos={processosDb.filter((p) => !ehProcessoAnterior(p.numero))}
+          />
         </TabsContent>
 
         <TabsContent value="confirmar">
