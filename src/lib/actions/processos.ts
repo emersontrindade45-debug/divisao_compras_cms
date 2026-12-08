@@ -237,3 +237,35 @@ export async function atribuirResponsavel(
 
   return {};
 }
+
+const renomearProcessoSchema = z.object({
+  processoId: z.string().cuid(),
+  objeto: z.string().trim().min(5, "Escreva ao menos 5 caracteres.").max(240),
+});
+
+/** Corrige o nome (objeto) exibido do processo. */
+export async function renomearProcesso(input: unknown): Promise<ActionResult> {
+  const user = await requireRole("pesquisa");
+
+  const parsed = renomearProcessoSchema.safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Nome inválido" };
+  const { processoId, objeto } = parsed.data;
+
+  const processo = await db.processo.findUnique({
+    where: { id: processoId },
+    select: { objeto: true },
+  });
+  if (!processo) return { error: "Processo não encontrado." };
+
+  await db.processo.update({ where: { id: processoId }, data: { objeto } });
+  await registrarAuditoria({
+    userId: user.id,
+    acao: "renomear_processo",
+    processoId,
+    detalhes: { de: processo.objeto, para: objeto },
+  });
+
+  revalidatePath("/processos");
+  revalidatePath(`/processos/${processoId}`);
+  return {};
+}
