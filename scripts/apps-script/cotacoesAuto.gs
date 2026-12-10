@@ -33,8 +33,9 @@
  *   - A classe da resposta vem das REGRAS do script (que só sugerem), do CÓDIGO 1–6 que o fornecedor digita
  *     na negativa (modelo novo de pedido) e, onde as regras não acham sinal, do FLOW com Gemini (aba "Flow").
  *     A coluna "Origem da classificação" diz de onde veio cada uma. Nenhuma delas foi conferida por pessoa.
- *   - Só entra o envio cujo assunto tem "Solicitação de Orçamento". Resposta em e-mail novo (fora do fio)
- *     não é ligada a ninguém.
+ *   - Só entra o envio cujo assunto tem "Solicitação de Orçamento". Resposta em e-mail novo (fora do fio) só
+ *     entra se tiver etiqueta Orçamento, Recusa ou Dúvida: é ligada pelo NÚMERO DO PROCESSO. Se o remetente
+ *     não está entre os destinatários, conta como mais um consultado daquele envio.
  *   - Resposta que chega agora a um pedido enviado ANTES do corte não entra aqui: está no Levantamento 2026.
  */
 
@@ -42,6 +43,7 @@ var CA_CORTE_MS = Date.UTC(2026, 10, 26, 15, 42, 47); // 26/11/2026 12:42:47 em 
 var CA_ORCAMENTO_MS = 4.5 * 60 * 1000; // o Apps Script mata a execução em 6 min
 var CA_MAX_FIOS = 1500;
 var CA_MAX_DEVOLUCOES = 1000;
+var CA_LIGACAO_PROCESSO = "numero_processo"; // resposta fora do fio, ligada pelo número do processo
 var CA_FUSO = "America/Sao_Paulo";
 var CA_DOMINIO_PROPRIO = "camarasantos.sp.gov.br";
 var CA_CNPJ_PROPRIO = "49203409000102";
@@ -879,6 +881,67 @@ function caEtapaRespostas_(planilha, inicio, relato, dias, indices) {
   return true;
 }
 
+/**
+ * Resposta em e-mail NOVO (outro assunto, fora do fio do pedido). Só as que têm etiqueta de classe, postas pelo
+ * flow ou à mão. Liga pelo número do processo: assunto primeiro, corpo depois. Sem um único processo com envio
+ * anterior, não grava (a próxima rodada tenta de novo).
+ */
+function caEtapaForaDoFio_(planilha, inicio, relato) {
+  var porMensagem = caEtiquetasPorMensagem_(CA_CORTE_MS, planilha);
+  if (!porMensagem) return true;
+  var abaResp = lvAba_(planilha, CA_ABA_RESP, CA_COL_RESP);
+  var gravadas = lvIds_(abaResp);
+  var dests = {};
+  lvLer_(lvAba_(planilha, CA_ABA_DEST, CA_COL_DEST), 2).forEach(function (l) { (dests[l[0]] = dests[l[0]] || []).push(String(l[1])); });
+  var porProcesso = {}, fiosDeEnvio = {};
+  lvLer_(lvAba_(planilha, CA_ABA_ENVIOS, CA_COL_ENVIOS), 4).forEach(function (l) {
+    fiosDeEnvio[String(l[1])] = 1;
+    if (l[3]) (porProcesso[String(l[3])] = porProcesso[String(l[3])] || []).push({ id: String(l[0]), data: new Date(l[2]) });
+  });
+
+  var ids = Object.keys(porMensagem).filter(function (id) {
+    return !gravadas[id] && ["orcamento", "recusa", "duvida"].indexOf(caVeredito_(porMensagem[id])) !== -1;
+  });
+  var novas = 0, semLigacao = 0;
+  for (var i = 0; i < ids.length; i++) {
+    if (Date.now() - inicio > CA_ORCAMENTO_MS) { relato.faltaForaDoFio = ids.length - i; return false; }
+    var m = lvComTentativas_(relato, "fora do fio " + ids[i], function () { return GmailApp.getMessageById(ids[i]); });
+    if (!m) continue;
+    var fioId = m.getThread().getId(), data = m.getDate(), remetente = enderecos_(m.getFrom())[0] || "";
+    if (fiosDeEnvio[fioId] || data.getTime() < CA_CORTE_MS) continue; // dentro do fio: é da etapa 2
+    if (remetente === CAIXA_ESPERADA || REMETENTE_DEVOLUCAO.test(remetente) || lvDominio_(remetente) === CA_DOMINIO_PROPRIO || ehAutomatica_(m)) continue;
+
+    var processos = caProcessosDoTexto_(m.getSubject(), false);
+    if (processos.length !== 1) processos = caProcessosDoTexto_(m.getPlainBody(), true);
+    var envios = (processos.length === 1 ? porProcesso[processos[0].chave] || [] : [])
+      .filter(function (e) { return e.data <= data; })
+      .sort(function (a, b) { return b.data.getTime() - a.data.getTime(); }); // o mais recente primeiro
+    if (!envios.length) { semLigacao++; continue; }
+    // O envio que tinha o remetente (e-mail ou domínio); se nenhum tinha, o último do processo.
+    var envio = envios[0], destinatario = remetente;
+    for (var j = 0; j < envios.length; j++) {
+      var ligado = lvLigar_(remetente, dests[envios[j].id] || []).destinatario;
+      if (ligado) { envio = envios[j]; destinatario = ligado; break; }
+    }
+
+    var proprio = semCitacao_(m.getPlainBody());
+    var pdfs = m.getAttachments({ includeInlineImages: false }).filter(function (a) { return EXTENSOES_ORCAMENTO.test(a.getName()); }).length;
+    var recusa = provavelRecusa_(proprio);
+    var sug = sugestoesDoTexto_(proprio, recusa);
+    var classe = lvClasse_(pdfs, recusa, sug.provavelOrcamento, sug.provavelDuvida);
+    caAnexar_(abaResp, [[m.getId(), fioId, envio.id, data, "humana", remetente, CA_LIGACAO_PROCESSO, destinatario, pdfs, classe,
+      caCodigoNegativa_(proprio) || "", lvLink_(m.getId())]], [1, 2, 3]);
+    if (typeof caDetalheDoTexto_ === "function") {
+      caAnexar_(lvAba_(planilha, CA_ABA_MOTIVOS, CA_COL_MOTIVOS), [[m.getId(), classe, caDetalheDoTexto_(classe, proprio)]], [1]);
+    }
+    gravadas[m.getId()] = 1;
+    novas++;
+  }
+  relato.foraDoFioNovas = novas;
+  relato.foraDoFioSemLigacao = semLigacao;
+  return true;
+}
+
 // -------------------------------------------------------------------------------- etapa 3: devoluções
 
 /** Devoluções em QUALQUER pasta (caixa, lixeira, spam): a devolução vira conversa própria, fora do fio do envio. */
@@ -1028,6 +1091,12 @@ function caCarregarEConsolidar_(planilha, hoje, semGravar) {
   var porMensagem = caEtiquetasPorMensagem_(CA_CORTE_MS, planilha, semGravar) || {};
   var dests = {};
   lvLer_(lvAba_(planilha, CA_ABA_DEST, CA_COL_DEST), 2).forEach(function (l) { (dests[l[0]] = dests[l[0]] || []).push(String(l[1])); });
+  // Quem respondeu fora do fio, com outro endereço, entra como destinatário do envio a que foi ligado.
+  lvLer_(lvAba_(planilha, CA_ABA_RESP, CA_COL_RESP), CA_COL_RESP.length).forEach(function (l) {
+    if (String(l[6]) !== CA_LIGACAO_PROCESSO) return;
+    var lista = dests[l[2]] = dests[l[2]] || [];
+    if (lista.indexOf(String(l[7])) === -1) lista.push(String(l[7]));
+  });
   var envios = lvLer_(lvAba_(planilha, CA_ABA_ENVIOS, CA_COL_ENVIOS), CA_COL_ENVIOS.length).map(function (l) {
     return {
       id: String(l[0]), data: new Date(l[2]), processo: String(l[3]), processoEscrito: String(l[4]), objeto: String(l[5]),
@@ -1280,6 +1349,7 @@ function cotacoesSincronizar() {
       var forn = caFornecedores_(relato); // lida UMA vez por rodada (10 mil linhas); o espelho relê o bloco na hora de gravar
       completo = caEtapaEnvios_(planilha, inicio, relato, dias) &&
         caEtapaRespostas_(planilha, inicio, relato, dias, caIndices_(forn)) &&
+        caEtapaForaDoFio_(planilha, inicio, relato) &&
         caEtapaDevolucoes_(planilha, inicio, relato, dias);
       if (completo) caDerivar_(planilha, relato, false, forn);
     } catch (e) {

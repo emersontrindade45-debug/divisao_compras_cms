@@ -617,6 +617,39 @@ describe("etiqueta de cada e-mail (serviço Gmail API) manda no desfecho", () =>
     expect(resumo["Consultas respondidas, classificadas pela etiqueta do e-mail"]).toBe(2);
   });
 
+  const novoFio = (id: string, de: string, assunto: string, corpo: string) =>
+    google.fios.push(new FioFalso(`f-${id}`, [{ id, de, assunto, corpo, data: "2026-12-04T13:00:00Z", anexos: ["PROPOSTA.pdf"] }]));
+  const respostas = () => metricas().aba("Base_Respostas").linhas();
+
+  it("e-mail novo de quem foi consultado é ligado pelo número do processo no corpo", () => {
+    comEtiquetas({ "Orçamento": ["n1"] });
+    novoFio("n1", "comercial@zeta.com.br", "proposta de preço", "Segue proposta.\n\nPROCESSO Nº.: 92/2026");
+    projeto.cotacoesSincronizar();
+    expect(desfecho("zeta@zeta.com.br")).toEqual(["orcamento", "etiqueta"]);
+    expect(respostas().find((l) => l[0] === "n1")!.slice(6, 8)).toEqual(["numero_processo", "zeta@zeta.com.br"]);
+  });
+
+  it("remetente fora da lista conta como mais um consultado, uma vez só em duas rodadas", () => {
+    comEtiquetas({ "Orçamento": ["n2"] });
+    novoFio("n2", "contato@outraempresa.com.br", "proposta de preço", "Segue proposta.\n\nSolicitação de Orçamento Proc. 92/2026");
+    projeto.cotacoesSincronizar();
+    const consultas = metricas().aba("Consultas").linhas().length;
+    projeto.cotacoesSincronizar();
+    expect(desfecho("contato@outraempresa.com.br")).toEqual(["orcamento", "etiqueta"]);
+    expect(metricas().aba("Consultas").linhas().length).toBe(consultas);
+    expect(respostas().filter((l) => l[0] === "n2")).toHaveLength(1);
+  });
+
+  it("e-mail novo sem etiqueta, sem processo ou de processo sem envio não entra", () => {
+    comEtiquetas({ "Orçamento": ["n4", "n5"] });
+    novoFio("n3", "a@a.com.br", "proposta", "Proc. 92/2026");
+    novoFio("n4", "b@b.com.br", "proposta", "Segue proposta.");
+    novoFio("n5", "c@c.com.br", "proposta", "Proc. 999/2026");
+    projeto.cotacoesSincronizar();
+    expect(respostas().map((l) => l[0]).filter((id) => ["n3", "n4", "n5"].includes(String(id)))).toEqual([]);
+    expect(ultimoRegistro("RELATO")).toMatch(/"foraDoFioSemLigacao":2/);
+  });
+
   it("sem o serviço ligado, avisa no registro e segue pela regra", () => {
     projeto.cotacoesSincronizar();
     expect(desfecho("vendas@alfa.com.br")).toEqual(["orcamento", "regra"]);
